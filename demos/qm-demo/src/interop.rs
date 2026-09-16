@@ -116,6 +116,123 @@ fn push_frame_index(_i: usize, stream: &StreamConfig, n: usize) -> Vec<u8> {
     }
 }
 
+/// 单条轨道的送端节奏统计。
+#[derive(Debug, Clone)]
+struct PaceSummary {
+    /// 轨道序号（0 = 视频，其后为音频）
+    index: usize,
+    /// codec 名称（报告里直接可读）
+    mime: String,
+    /// 目标帧间隔（ms）
+    step_ms: u64,
+    /// 实际写出的样本数
+    ticks: u32,
+    /// 相邻写入最大间隔（ms）——远超 `step_ms` 说明送端自己卡过
+    worst_gap_ms: u64,
+    /// 相邻写入 P95 间隔（ms）——比最大值更能反映常态节奏
+    p95_gap_ms: u64,
+}
+
+/// 相邻间隔序列的最大值。
+fn worst_gap(gap: &[u64]) -> u64 {
+    gap.iter().copied().max().unwrap_or(0)
+}
+
+/// 相邻间隔序列的 P95（升序下标取整，无外插）。
+fn p95_gap(gap: &[u64]) -> u64 {
+    if gap.is_empty() {
+        return 0;
+    }
+    let mut s = gap.to_vec();
+    s.sort_unstable();
+    s[s.len() * 95 / 100]
+}
+
+/// 驱动**单条轨道**：按它自己的帧时长连续写样本，直到 writer 断开或出错。
+///
+/// 节奏用 **drift-corrected** 的下次到点时间（`next += step`），而不是
+/// 「写完就把基线重置成 now」。`write_sample` 要做分片 + SRTP 加密，单次
+/// 就有十几毫秒；若每次都把基线重置，每帧都在吃掉自己的处理开销，
+/// 十几秒后整条时间轴就滞后到听感可见（实测音频相邻写入间隔从 20 ms
+/// 涨到 1.7 s，浏览器只能靠 jitter buffer 插空补，表现为断续）。
+///
+/// 追赶上限 250 ms：欠账再多也不无限加速——那样会为了补历史把 send
+/// buffer 写爆，反而更慢。
+async fn drive_track(
+    index: usize,
+    pusher: Arc<BrowserNode>,
+    stream: &StreamConfig,
+) -> anyhow::Result<PaceSummary> {
+    let mime = stream.capability.mime_type.clone();
+    let step = Duration::from_millis(stream.duration.as_millis().max(1));
+    let budget = Duration::from_millis(250);
+    let mut ticks = 0u32;
+    let mut gap: Vec<u64> = Vec::new();
+    let mut last: Option<Instant> = None;
+    let mut next = Instant::now();
+
+    loop {
+        match pusher.report().state.as_str() {
+            "failed" | "closed" => break,
+            "connected" | "completed" => {}
+            // 握手完成前不写：DTLS 还没建起来时 `write_sample` 全部失败
+            // （`SessionSRTP has been closed`），白白烧配额。
+            _ => {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+        }
+        let now = Instant::now();
+        if now < next {
+            tokio::time::sleep(next - now).await;
+            continue;
+        }
+        // 欠账超过 250 ms 就放弃追赶，重置时间轴。
+        if next + budget < now {
+            next = now + step;
+        } else {
+            next += step;
+        }
+        let data = push_frame_index(index, stream, ticks as usize);
+        let wnow = Instant::now();
+        if let Some(prev) = last {
+            gap.push(wnow.duration_since(prev).as_millis() as u64);
+        }
+        last = Some(wnow);
+        if let Err(e) = pusher.push_bytes_to_writer(index, stream, data).await {
+            return Err(anyhow::anyhow!(
+                "轨道 #{index}（{mime}）写入中断：{e}"
+            ));
+        }
+        ticks += 1;
+    }
+
+    Ok(PaceSummary {
+        index,
+        mime,
+        step_ms: step.as_millis() as u64,
+        ticks,
+        worst_gap_ms: worst_gap(&gap),
+        p95_gap_ms: p95_gap(&gap),
+    })
+}
+
+/// 汇总打印各轨道送端节奏（报告里直接可比对）。
+fn report_pacing(summaries: Vec<PaceSummary>) {
+    for s in summaries {
+        say(format!(
+            "[interop] 送端节奏 #{}（{}）：目标帧间隔 {step} ms，写出 {ticks} 个样本，\
+             相邻写入最大间隔 {worst} ms / P95 {p95} ms",
+            s.index,
+            s.mime,
+            step = s.step_ms,
+            ticks = s.ticks,
+            worst = s.worst_gap_ms,
+            p95 = s.p95_gap_ms,
+        ));
+    }
+}
+
 /// 跑一次浏览器互通会话，直到 `deadline` 到期。
 ///
 /// 网关与 SFU 同进程：HTTP 网关对外（浏览器），SFU 直接读网关内存态，
@@ -197,13 +314,26 @@ pub async fn run_interop_session(
     gateway.set_sdp(&sid, "answer", answer);
     say(format!("[interop] 已回 answer（{} 字节）", answer_len));
 
-    // 媒体回发：把合成帧喂给每条轨道（真实 SRTP 加密 + RTP 打包 + DTLS）。
-    // 媒体起始墙钟在这里记——「开始真正往轨道写帧」的那一刻才是端到端
-    // 延迟的锚点，浏览器拿它对齐首帧时刻（验收标准 3）。
+    // 媒体回发：每条轨道一个独立节奏 task（真实 SRTP 加密 + RTP 打包 + DTLS）。
+    //
+    // 为什么不共用一个串行循环：`write_sample` 要做分片 + SRTP 加密，视频单次
+    // 几十毫秒；串行喂法把 20 ms 的音频节奏压在视频后面排队，实测 15 s 只写出
+    // 498 个音频包（期望 ~750），媒体时间轴比墙钟慢三分之一，浏览器只能靠
+    // jitter buffer 插空补——「Opus 清晰无中断」不成立。
+    //
+    // 各 task 只共享 `BrowserNode`（内部 `Mutex<Vec<Writers>>`），
+    // `push_bytes_to_writer` 按 writer 下标路由，音频 task 不会被视频加密阻塞。
     let pusher = node.clone();
     let streams_for_push = streams_arc.clone();
     let gw_push = gateway.clone();
     let sid_push = sid.clone();
+    let pacing: Vec<_> = (0..streams_for_push.len())
+        .map(|i| {
+            let p = pusher.clone();
+            let s = streams_for_push[i].clone();
+            tokio::spawn(async move { drive_track(i, p, &s).await })
+        })
+        .collect();
     tokio::spawn(async move {
         // 让握手先建轨道；分片睡眠避免独占协作运行时线程。
         for _ in 0..10 {
@@ -223,86 +353,18 @@ pub async fn run_interop_session(
             "[interop] 媒体起始墙钟 {} ms（已通过 /session/{sid_push}/meta 发布）",
             media_start.as_millis()
         ));
-        let mut last_tick: Vec<Option<Instant>> = Vec::new();
-        let mut tick_count: Vec<u32> = Vec::new();
-        // 每条轨道「上次实际写样本」的时刻与该轨道的相邻写入最大间隔。
-        // 用来区分「SFU 停过」和「浏览器 jitter buffer 缓冲过」：前者在这里
-        // 体现为最大间隔远超帧时长，后者体现为送端节奏正常而接收端断续。
-        let mut last_write: Vec<Option<Instant>> = Vec::new();
-        let mut worst_gap: Vec<Duration> = Vec::new();
-        loop {
-            // 握手完成前不写：DTLS 还没建起来时 `write_sample` 全部
-            // 失败（`SessionSRTP has been closed`），白白烧配额。
-            let connected = match pusher.report().state.as_str() {
-                "connected" | "completed" => true,
-                "failed" | "closed" => break,
-                _ => false,
-            };
-            if connected {
-                // 每条轨道只喂自己的 writer：`writers` 与 `streams` 按序对应。
-                // 广播式的 `push_frames` 会把视频字节送进音频 writer（反之亦然），
-                // 两端都解不出帧。帧节奏按各自 duration：视频 33 ms、音频 20 ms。
-                // 每次只推**一帧**，并按计数循环取资产里的不同帧——复用
-                // `StreamConfig::frame_bytes` 会一直在重发首帧。
-                let mut broke = false;
-                for (i, sc) in streams_for_push.iter().enumerate() {
-                    // 按**这条流自己的帧时长**来节奏：视频资产 66 ms（15 fps）、
-                    // 音频资产 20 ms。这里不能写死 33 / 20——Opus 每个包只装
-                    // 20 ms 音频，若按 40 ms 以上的间隔发，媒体时间轴就会比
-                    // 墙钟慢一半，浏览器 jitter buffer 只能靠插空补：
-                    // 实测 AnalyserNode 只有一半窗口有声音（250 窗里 113 窗），
-                    // 「Opus 清晰且不间断」就站不住。
-                    let step: u64 = sc.duration.as_millis() as u64;
-                    while last_tick.len() <= i {
-                        last_tick.push(None);
-                        tick_count.push(0);
-                    }
-                    let now = Instant::now();
-                    let Some(prev) = last_tick[i] else {
-                        last_tick[i] = Some(now);
-                        continue;
-                    };
-                    if now.duration_since(prev) < Duration::from_millis(step) {
-                        continue;
-                    }
-                    last_tick[i] = Some(now);
-                    let data = push_frame_index(i, sc, tick_count[i] as usize);
-                    tick_count[i] += 1;
-                    while last_write.len() <= i {
-                        last_write.push(None);
-                        worst_gap.push(Duration::ZERO);
-                    }
-                    let wnow = Instant::now();
-                    if let Some(wprev) = last_write[i] {
-                        let g = wnow.duration_since(wprev);
-                        if g > worst_gap[i] {
-                            worst_gap[i] = g;
-                        }
-                    }
-                    last_write[i] = Some(wnow);
-                    if let Err(e) = pusher.push_bytes_to_writer(i, sc, data).await {
-                        tracing::warn!(err = %e, "push_bytes_to_writer 中断");
-                        broke = true;
-                    }
-                }
-                if broke {
-                    break;
-                }
+        // 等所有轨道写完（或 writer 断开），汇总送端节奏。
+        // 节奏指标用来区分「SFU 停过」和「浏览器 jitter buffer 缓冲过」：
+        // 前者体现为相邻写入间隔远超帧时长，后者是送端正常而接收端断续。
+        let mut summaries: Vec<PaceSummary> = Vec::new();
+        for t in pacing {
+            match t.await {
+                Ok(s) => summaries.push(s),
+                Err(e) => tracing::warn!(err = %e, "送端节奏 task 异常退出"),
             }
-            // 5 ms 步进才放得下 20 ms 的音频节奏（20 ms sleep 会让实际
-            // 间隔变成 20 + 处理开销 ≈ 40 ms，见上面的注释）。
-            tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        // 送端节奏汇报：写出样本数、目标帧间隔、实际相邻写入最大间隔。
-        for (i, sc) in streams_for_push.iter().enumerate() {
-            let ticks = tick_count.get(i).copied().unwrap_or(0);
-            let gap = worst_gap.get(i).map(|g| g.as_millis()).unwrap_or(0);
-            let step = sc.duration.as_millis() as u64;
-            say(format!(
-                "[interop] 送端节奏 #{i}（{}）：写出 {ticks} 个样本，目标帧间隔 {step} ms，                 相邻写入最大间隔 {gap} ms",
-                sc.capability.mime_type.as_str()
-            ));
-        }
+        summaries.sort_by_key(|s| s.index);
+        report_pacing(summaries);
     });
 
     // 浏览器 candidate → SFU；SFU candidate → 网关内存（浏览器靠 GET 拉取）。
