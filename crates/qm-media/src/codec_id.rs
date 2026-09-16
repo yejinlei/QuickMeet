@@ -96,6 +96,17 @@ impl CodecId {
     }
 }
 
+impl CodecId {
+    /// 面向人读的规范名（报告、降级提示用；SDP 载荷名走 [`CodecId::rtpmap`]）。
+    pub fn label(self) -> &'static str {
+        match self {
+            CodecId::Vp8 => "VP8",
+            CodecId::H264 => "H.264",
+            CodecId::Opus => "Opus",
+        }
+    }
+}
+
 impl std::fmt::Display for CodecId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

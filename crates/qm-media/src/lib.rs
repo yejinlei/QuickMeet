@@ -12,6 +12,7 @@ pub mod codec;
 pub mod codec_id;
 pub mod frame;
 pub mod impls;
+pub mod codec_negotiation;
 pub mod registry;
 pub mod rtp;
 

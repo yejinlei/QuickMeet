@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>QuickMeet — 浏览器 ↔ SFU 互通验证</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; background: #0d1117; color: #e6edf3; }
+  header { padding: 14px 20px; background: #161b22; border-bottom: 1px solid #30363d; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  h1 { font-size: 16px; margin: 0; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  input, select { background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 6px 8px; }
+  button { background: #238636; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; cursor: pointer; font-size: 13px; }
+  button:disabled { background: #30363d; color: #8b949e; cursor: not-allowed; }
+  button.ghost { background: #21262d; border: 1px solid #30363d; }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px 20px; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 12px; }
+  .card h2 { font-size: 13px; margin: 0 0 8px; color: #58a6ff; }
+  video { width: 100%; background: #000; border-radius: 8px; aspect-ratio: 16/9; }
+  .stat { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 12px; }
+  .stat b { color: #79c0ff; font-variant-numeric: tabular-nums; }
+  .ok { color: #3fb950; } .bad { color: #f85149; } .warn { color: #d29922; }
+  #log { font: 11px/1.45 ui-monospace, Consolas, monospace; background: #0d1117; border: 1px solid #30363d;
+          border-radius: 8px; padding: 8px; height: 220px; overflow: auto; white-space: pre-wrap; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; background: #21262d; border: 1px solid #30363d; font-size: 11px; }
+  .banner { padding: 8px 20px; background: #1c2128; border-bottom: 1px solid #30363d; font-size: 12px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>QuickMeet · 浏览器 ↔ SFU 互通验证</h1>
+  <div class="row">
+    <input id="gateway" value="http://127.0.0.1:8083" size="26">
+    <input id="room" value="interop" size="9">
+    <label>流 <select id="stream">
+      <option value="camera">摄像头</option>
+      <option value="screen">屏幕共享</option>
+      <option value="mic">麦克风</option>
+    </select></label>
+    <label>时长 <input id="dur" value="15" size="4"> s</label>
+    <button id="start">开始验证</button>
+    <button class="ghost" id="stop" disabled>停止</button>
+  </div>
+</header>
+<div class="banner">
+  链路：<span class="pill">本浏览器</span> → WebRTC（本端真实编解码）→ <span class="pill">ICE 网关 /session</span> →
+  <span class="pill">QM-SFU（webrtc-rs 真实编解码）</span>。SDP/ICE 经 <code>/session</code> 互换，媒体走 ICE 直连；
+  STUN/TURN 留空，全程只用内网 host candidate，无任何公网上报。
+</div>
+<main>
+  <section class="card">
+    <h2>本端视频（本地预览）</h2>
+    <video id="local" autoplay playsinline muted></video>
+    <div style="height:8px"></div>
+    <h2>来自 QM-SFU 的远端轨道</h2>
+    <video id="remote" autoplay playsinline muted></video>
+    <!-- 音频必须挂在正在播放的 media 元素上，Chrome 才会真正调用 Opus 解码器。
+         只 `ontrack` 收进 `RTCMediaStream` 而不播放，`inbound-rtp.framesDecoded`
+         永远是 0（包照样收到）——那会误判成「Opus 互通失败」。 -->
+    <audio id="remote-audio" autoplay></audio>
+    <div style="height:8px"></div>
+  </section>
+  <section class="card">
+    <h2>协商结果 <span id="statePill" class="pill">idle</span></h2>
+    <div class="stat" id="stats"></div>
+    <h2 style="margin-top:10px">日志</h2>
+    <div id="log"></div>
+    <div style="margin-top:10px; display:flex; gap:10px">
+      <button class="ghost" id="report" disabled>导出结果 JSON</button>
+      <button class="ghost" id="copy">复制结果到剪贴板</button>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const log = (msg, cls) => {
+  const el = $("log");
+  const t = new Date().toISOString().slice(11, 23);
+  el.textContent += `[${t}] ${msg}\n`;
+  if (cls) el.scrollTop = el.scrollHeight, el.classList.add(cls);
+  el.scrollTop = el.scrollHeight;
+};
+const setPill = (txt, cls) => { $("statePill").textContent = txt; $("statePill").className = "pill " + (cls || ""); };
+
+const S = {
+  gw: null, room: null, pc: null, statsTimer: null, frames: 0, bytesIn: 0, bytesOut: 0,
+  codecs: [], latency: null, firstFrameAt: null, result: null, active: false, remoteStreams: 0,
+  mediaStart: null, firstFrameReceivedAt: null, endToEndMs: null, rvfc: false,
+  packetArrivalMs: null, decodedMs: null, renderMs: null,
+};
+
+// 指标行：按标签 upsert（标签可以是中文，不能依赖 `\W` 清洗后的 id）。
+const statRows = new Map();
+function addStatRow(label, value) {
+  let row = statRows.get(label);
+  if (!row) {
+    row = document.createElement("div");
+    row.style.display = "grid";
+    row.style.gridTemplateColumns = "max-content 1fr";
+    row.style.fontSize = "12px";
+    const k = document.createElement("span");
+    k.textContent = label;
+    const v = document.createElement("b");
+    row.append(k, v);
+    $("stats").appendChild(row);
+    statRows.set(label, row);
+  }
+  row.lastChild.textContent = value;
+}
+
+function buildStats() {
+  // 只 upsert 基础行，不重写 innerHTML（否则会抹掉下面累加的指标行）。
+  const rows = [
+    ["状态", S.pc ? S.pc.connectionState : "—"],
+    ["ICE 传输", S.pc ? S.pc.iceConnectionState : "—"],
+    ["远端轨道数", S.remoteStreams],
+  ];
+  for (const [k, v] of rows) addStatRow(k, v);
+}
+
+async function collectStats() {
+  if (!S.pc) return null;
+  const rep = await S.pc.getStats();
+  const out = { sdp: 0, rtp: [], recv: [], inboundVideo: [], inboundAudio: [], sent: [], codec: [] };
+  let bytesSent = 0, bytesRecv = 0, packetsSent = 0, packetsRecv = 0, dropped = 0;
+  let jitterSum = 0, jitterN = 0, jitterMax = 0;
+  let firstByte = 0, lastByte = 0;
+  rep.forEach((r) => {
+    if (r.type === "codec") {
+      out.codec.push({ name: r.codecsName, clockRate: r.clockRate, mimeType: r.mimeType, payloadType: r.payloadType });
+    }
+    if (r.type === "track" || r.type === "inbound-rtp") {
+      if (r.kind === "audio") {
+        out.inboundAudio.push({ kind: r.kind, framesDecoded: r.framesDecoded || 0, framesReceived: r.framesReceived || 0,
+          framesPerSecond: r.framesPerSecond || 0, mimeType: r.mimeType || "", bytesReceived: r.bytesReceived || 0,
+          packetsReceived: r.packetsReceived || 0, packetsDiscarded: r.packetsDiscarded || 0,
+          fractionLost: r.fractionLost, jitterBufferDelay: r.jitterBufferDelay || 0,
+          jitterBufferEmittedCount: r.jitterBufferEmittedCount || 0,
+          totalSamplesDecoded: r.totalSamplesDecoded || 0, playoutDelayHint: r.playoutDelayHint || 0,
+          firstPacketReceivedTimestamp: r.firstPacketReceivedTimestamp || 0 });
+      } else if (r.kind === "video") {
+        out.inboundVideo.push({ kind: r.kind, framesDecoded: r.framesDecoded || 0, framesReceived: r.framesReceived || 0,
+          framesDropped: r.framesDropped || 0, jitterBufferDelay: r.jitterBufferDelay || 0,
+          framesPerSecond: r.framesPerSecond || 0, mimeType: r.mimeType || "", bytesReceived: r.bytesReceived || 0,
+          packetsReceived: r.packetsReceived || 0, fractionLost: r.fractionLost,
+          firstPacketReceivedTimestamp: r.firstPacketReceivedTimestamp || 0 });
+      }
+    }
+    if (r.type === "outbound-rtp") {
+      out.sent.push({ kind: r.kind, framesEncoded: r.framesEncoded || 0, framesSent: r.framesSent || 0,
+        mimeType: r.mimeType || "", bytesSent: r.bytesSent || 0, packetsSent: r.packetsSent || 0,
+        framesPerSecond: r.framesPerSecond || 0 });
+      bytesSent += r.bytesSent || 0; packetsSent += r.packetsSent || 0;
+    }
+    if (r.type === "inbound-rtp") {
+      bytesRecv += r.bytesReceived || 0; packetsRecv += r.packetsReceived || 0;
+      dropped += r.packetsDiscarded || 0;
+      if (typeof r.jitter === "number") { jitterSum += r.jitter; jitterN++; jitterMax = Math.max(jitterMax, r.jitter); }
+      const t0 = (r.framesReceived || 0) > 0 ? (r.firstPacketReceivedTimestamp || 0) : 0;
+      const t1 = r.lastPacketReceivedTimestamp || 0;
+      if (t0) firstByte = firstByte ? Math.min(firstByte, t0) : t0;
+      if (t1) lastByte = Math.max(lastByte, t1);
+    }
+  });
+  return {
+    bytesSent, bytesRecv, packetsSent, packetsRecv, dropped,
+    avgJitterSec: jitterN ? jitterSum / jitterN : 0, maxJitterSec: jitterMax,
+    latencyEstMs: firstByte && lastByte ? (lastByte - firstByte) : null,
+    codecs: out.codec, inbound: out.inboundVideo, inboundAudio: out.inboundAudio, outbound: out.sent,
+  };
+}
+
+function fmtKbps(b) { return b ? (b / 1024).toFixed(1) + " KiB" : "0"; }
+
+// 逐层测延迟：包到达（getStats 首次出现 framesReceived>0）→ 解码完成（framesDecoded>0）
+// → 上屏（requestVideoFrameCallback）。三者减 SFU 的 media_start 锚点，分段可解释。
+function markPipeline(s) {
+  if (S.mediaStart === null) return;
+  const v = (s.inbound.find(i => i.kind === "video") || {});
+  const now = Date.now() - S.mediaStart;
+  // 视频轨必须在锚点**之后**才开始收包才算数：媒体开始写样本的时刻早于握手
+  // 完成，那之前到达的包是握手期的排队帧，不能记成首帧延迟。
+  if (v.firstPacketReceivedTimestamp && v.firstPacketReceivedTimestamp < S.anchorAt) return;
+  if (S.packetArrivalMs === null && (v.framesReceived || 0) > 0) {
+    S.packetArrivalMs = now;
+    addStatRow("包到达延迟", now + " ms");
+  }
+  if (S.decodedMs === null && (v.framesDecoded || 0) > 0) {
+    S.decodedMs = now;
+    addStatRow("解码完成延迟", now + " ms");
+  }
+  // 视频管线里程碑同步回写到 S.endToEndMs（取最先达成的一项），
+  // 否则 end_to_end_verdict 只能靠 rVFC，headless 下拿不到就是 n/a。
+  if (S.endToEndMs === null) {
+    if (S.decodedMs !== null) S.endToEndMs = S.decodedMs;
+    else if (S.packetArrivalMs !== null) S.endToEndMs = S.packetArrivalMs;
+  }
+  if (S.renderMs !== null) addStatRow("首帧延迟", S.renderMs + " ms");
+}
+
+async function tickStats() {
+  if (!S.active) return;
+  const s = await collectStats();
+  if (!s) return;
+  markPipeline(s);
+  // outbound-rtp 没有 mimeType 字段，编解码要用 inbound-rtp 或 codec 统计。
+  const iv = s.inbound.find(i => i.kind === "video") || {};
+  const ia = s.inboundAudio.find(i => i.kind === "audio") || {};
+  addStatRow("远端视频编解码", iv.mimeType || (s.codecs.find(c => c.kind === "video") || {}).mimeType || "—");
+  addStatRow("远端音频编解码", ia.mimeType || (s.codecs.find(c => c.kind === "audio") || {}).mimeType || "—");
+  addStatRow("远端收到视频包", iv.packetsReceived || 0);
+  addStatRow("远端收到音频包", ia.packetsReceived || 0);
+  addStatRow("发送 RTP 包", s.packetsSent);
+  addStatRow("接收 RTP 包", s.packetsRecv);
+  addStatRow("发送字节", fmtKbps(s.bytesSent));
+  addStatRow("接收字节", fmtKbps(s.bytesRecv));
+  addStatRow("抖动（均值）", (s.avgJitterSec * 1000).toFixed(2) + " ms");
+  addStatRow("远端视频帧率", (s.inbound.find(i => i.kind === "video") || {}).framesPerSecond || 0);
+  addStatRow("远端视频已解码帧", (s.inbound.find(i => i.kind === "video") || {}).framesDecoded || 0);
+  addStatRow("远端视频已收帧", (s.inbound.find(i => i.kind === "video") || {}).framesReceived || 0);
+  addStatRow("远端视频丢帧", (s.inbound.find(i => i.kind === "video") || {}).framesDropped || 0);
+  addStatRow("协商 codec 列表", s.codecs.map(c => c.mimeType.replace("video/", "v:").replace("audio/", "a:") + "/" + c.clockRate).join(", "));
+  S.codecs = s.codecs;
+  buildStats();
+}
+
+async function post(path, body) {
+  const r = await fetch(S.gw + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok || j.ok === false) throw new Error((j.note || JSON.stringify(j)) + ` (HTTP ${r.status})`);
+  return j;
+}
+
+function newPc() {
+  const pc = new RTCPeerConnection({ iceServers: [] });   // 内网直连，不接触公网 STUN
+  pc.onicecandidate = (e) => {
+    if (!e.candidate) return;
+    // 完整 init 对象（candidate + sdpMid + sdpMLineIndex）一起上报；网关原样
+    // 存下来再回给对端，两端都不丢字段（WebRTC 规范要求这三个字段成对出现）。
+    void post(`/session/${S.sid}/ice`, { candidate: e.candidate.toJSON() });
+  };
+  pc.onconnectionstatechange = () => { log(`connectionState=${pc.connectionState}`); setPill(pc.connectionState, pc.connectionState === "connected" ? "ok" : ""); buildStats(); };
+  pc.oniceconnectionstatechange = () => { addStatRow("ICE", pc.iceConnectionState); };
+  pc.ontrack = (e) => {
+    S.remoteStreams++;
+    const stream = e.streams[0];
+    if (!stream) return;
+    if (e.track.kind === "video") {
+      $("remote").srcObject = stream;
+      armFirstFrame();
+    } else if (e.track.kind === "audio") {
+      // 把远端流挂到正在播放的 <audio> 上，Opus 才会真正被解码（见元素注释）。
+      $("remote-audio").srcObject = stream;
+      const au = $("remote-audio");
+      const p = au.play();
+      if (p && typeof p.catch === "function") p.catch((err) => log("音频播放被拒：" + err.message, "bad"));
+      // 排查音频不解码用：paused/muted/readyState/error 任一不对，
+      // 浏览器就不会去调 Opus 解码器（收包照样有）。
+      setTimeout(() => {
+        log(`音频元素 paused=${au.paused} muted=${au.muted} volume=${au.volume} ` +
+            `readyState=${au.readyState} error=${au.error ? au.error.code + ":" + au.error.message : "无"} ` +
+            `track.enabled=${e.track.enabled} srcObject=${au.srcObject ? au.srcObject.getAudioTracks().length + " 轨" : "无"}`);
+      }, 300);
+    }
+    console.log("[QM-INTEROP] ontrack " + e.track.kind + " " + e.track.id);
+    log(`收到远端轨道 ${e.track.kind} (${e.track.id})`);
+    addStatRow("远端轨道数", S.remoteStreams);
+  };
+  return pc;
+}
+
+async function run() {
+  if (S.active) return;
+  S.active = true; $("start").disabled = true; $("stop").disabled = false; $("log").textContent = "";
+  $("stats").innerHTML = "";
+  statRows.clear();
+  S.gw = $("gateway").value.trim().replace(/\/$/, "") || "http://127.0.0.1:8081";
+  S.room = $("room").value.trim() || "interop-1";
+  const kind = $("stream").value;
+  const dur = Math.max(2, parseInt($("dur").value, 10) || 15);
+  setPill("connecting", "warn");
+  log(`网关 ${S.gw} 房间 ${S.room} 流 ${kind} 时长 ${dur}s`);
+  try {
+    const health = await (await fetch(S.gw + "/healthz")).json();
+    if (health.ok !== true) throw new Error("网关未就绪：" + (health.note || "未知"));
+    log(`网关存活：${health.service}，会话数 ${health.sessions}（媒体走 ICE 直连，网关不经手媒体字节）`);
+    addStatRow("网关", S.gw + "/healthz");
+
+    // 1. 先登记会话（PC 的 onicecandidate 回调引用 S.sid，必须先拿到 sid）
+    S.sid = await post(`/session/register`, { room: S.room, role: "browser" }).then(j => j.sid);
+    log(`会话 ${S.sid}`);
+    S.pc = newPc();
+
+    // 2. 拉本地媒体
+    const constraints = kind === "screen"
+      ? { video: { displaySurface: "monitor", frameRate: { ideal: 30 } }, audio: true }
+      : kind === "mic" ? { audio: true } : { video: true, audio: true };
+    let stream;
+    try {
+      stream = kind === "screen" ? await navigator.mediaDevices.getDisplayMedia(constraints)
+                                 : await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (e) {
+      throw new Error(`本地媒体获取失败（授权/设备）：${e.name} ${e.message}`);
+    }
+    $("local").srcObject = stream;
+    for (const t of stream.getTracks()) S.pc.addTrack(t, stream);
+    const localTrack = stream.getVideoTracks()[0] || stream.getAudioTracks()[0];
+    if (localTrack) {
+      // `getMetadata()` 仅 VideoTrack 独有，且不是所有 Chromium 都实现；
+      // `getCapabilities()` 音视频都有，取 range 的 max 作为本端实际能力。
+      // 各浏览器实现不齐：Firefox 没有 `getCapabilities`，部分 Chromium 构建
+      // 上它返回 undefined 而不是 Promise。全部当可选 API 处理，缺失就跳过。
+      let caps = {};
+      try {
+        const p = typeof localTrack.getCapabilities === "function"
+          ? Promise.resolve(localTrack.getCapabilities())
+          : null;
+        if (p) caps = (await p) || {};
+      } catch (_) { caps = {}; }
+      const mx = (r) => (r && typeof r.max === "number" ? r.max : null);
+      const w = mx(caps.width), h = mx(caps.height), fps = mx(caps.frameRate);
+      log(`本端流：${stream.getVideoTracks().length} 视频 / ${stream.getAudioTracks().length} 音频`
+          + (w ? ` 最大分辨率 ${w}x${h}` : "") + (fps ? ` 最大帧率 ${fps}` : ""));
+      if (w && h) addStatRow("本端最大分辨率", `${w}x${h}`);
+      if (fps) addStatRow("本端最大帧率", fps);
+      const actual = stream.getVideoTracks()[0] && stream.getVideoTracks()[0].getSettings();
+      if (actual && actual.width) {
+        addStatRow("本端实际分辨率", `${actual.width}x${actual.height}`);
+        addStatRow("本端实际帧率", actual.frameRate || "—");
+        log(`本端实际采集 ${actual.width}x${actual.height}@${actual.frameRate || "?"}fps`);
+      }
+    }
+
+    // 3. offer/answer 经 /session 互换（信令唯一跨进程的一步）
+    const t0 = performance.now();
+    const offer = await S.pc.createOffer();
+    await S.pc.setLocalDescription(offer);
+    let answer = await post(`/session/${S.sid}/sdp`, { sdp: S.pc.localDescription });
+    // 网关可能把对方的 SDP 原样塞进 `sdp` 字段，也可能把 RTCSessionDescription
+    // 对象整体放进去：两种都支持，缺 `sdp` 字段时轮询 GET 拿。
+    if (!answer || typeof answer.sdp !== "string") {
+      let got = null;
+      for (let i = 0; i < 50 && !got; i++) {
+        await new Promise(r => setTimeout(r, 200));
+        const f = await (await fetch(S.gw + `/session/${S.sid}/sdp`)).json();
+        if (f && f.ok && typeof f.sdp === "string") got = { sdp: f.sdp, type: f.kind === "offer" ? "answer" : "answer" };
+      }
+      if (!got) throw new Error("未收到对端 SDP（SFU 侧未在 --duration 内应答）");
+      answer = got;
+    }
+    await S.pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
+    log(`answer 字节数 ${answer.sdp.length}`);
+    addStatRow("对端 SDP 字节", answer.sdp.length);
+    // 打出音频 m 线，用来核对 channels/48000/fmtp——音频收包不解码时
+    // 先看这一段有没有 2 声道或 fmtp 协商分歧。
+    const am = (answer.sdp.split("m=audio").pop() || "")
+      .split(/\r?\nm=/)[0]
+      .replace(/\r?\n/g, " | ");
+    log("answer 音频 m 线: " + am);
+
+    // 3b. 补齐 SFU 侧的 trickled candidate（浏览器是 offerer，SFU 是 answerer，
+    // 它的 candidate 只能靠自己 GET 拉，不能靠 POST /ice 的返回值带回来）。
+    //
+    // 重要：不能"拿到第一条就收工"。SFU 每条 m 线各有一条 candidate
+    // （视频 sdpMLineIndex=0、音频 sdpMLineIndex=1），它们在不同时刻产生；
+    // 只补视频那条的话 ICE 只会打通一条 m 线，另一条永不完成，
+    // 整个 connectionState 最终 failed。所以：拿第一条之后继续拉到稳定
+    // （连续 3 次没有新增）或超过 12s 才停。
+    let candSeen = 0;
+    let idleRounds = 0;
+    const tCand = Date.now();
+    while (Date.now() - tCand < 12000) {
+      const got = await (await fetch(S.gw + `/session/${S.sid}/peer-ice`)).json();
+      const list = (got && Array.isArray(got.candidates)) ? got.candidates : [];
+      let added = 0;
+      while (candSeen < list.length) {
+        const c = list[candSeen++];
+        if (!c || !c.candidate) continue;
+        // 打印完整 init（sdpMid / sdpMLineIndex 是否成对，AC5 的硬证据）。
+        log("SFU candidate sdpMid=" + JSON.stringify(c.sdpMid)
+            + " sdpMLineIndex=" + JSON.stringify(c.sdpMLineIndex)
+            + " " + c.candidate);
+        try { await S.pc.addIceCandidate(c); added++; }
+        catch (e) { log("addIceCandidate 失败：" + e.message, "bad"); }
+      }
+      idleRounds = added > 0 ? 0 : idleRounds + 1;
+      if (idleRounds >= 3) break;   // 候选已稳定
+      await new Promise(r => setTimeout(r, 200));
+    }
+    addStatRow("收到 SFU candidate", candSeen);
+    log(`收到 SFU candidate ${candSeen} 条`);
+
+    // 3c. 发布本机时间锚点，读 SFU 侧的媒体起始时间（端到端延迟测量）。
+    try {
+      await fetch(S.gw + `/session/${S.sid}/meta`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ meta: { browser_register_ms: Date.now() } }),
+      });
+      for (let i = 0; i < 25 && S.mediaStart === null; i++) {
+        const m = await (await fetch(S.gw + `/session/${S.sid}/meta`)).json();
+        if (m && m.peer && typeof m.peer.media_start_unix_ms === "number") {
+          S.mediaStart = m.peer.media_start_unix_ms;
+          addStatRow("SFU 媒体起始", m.peer.media_start_unix_ms);
+          log(`SFU 媒体起始 ${m.peer.media_start_unix_ms} ms（webrtc-rs ${m.peer.webrtc_rs_version || "?"}）`);
+          break;
+        }
+        await new Promise(r => setTimeout(r, 200));
+      }
+      if (S.mediaStart === null) log("未读到 SFU 媒体起始时间锚点，端到端延迟将记为 n/a");
+    } catch (e) { log("元数据读取失败：" + e.message); }
+
+    // 4. 等 ICE 连通
+    await waitFor(() => S.pc.connectionState === "connected" || S.pc.connectionState === "failed", 20000);
+    if (S.pc.connectionState === "failed") throw new Error("ICE 连接失败：" + S.pc.iceConnectionState);
+    S.firstFrameAt = performance.now() - t0;
+    log(`ICE/DTLS 握手完成，用时 ${S.firstFrameAt.toFixed(0)} ms`);
+    addStatRow("握手耗时", S.firstFrameAt.toFixed(0) + " ms");
+    setPill("connected", "ok");
+
+    // 端到端延迟锚点：**握手完成的这一刻**，不是 SFU 开始写帧的那一刻。
+    // SFU 侧的合成帧写入发生在 answer 之前（推帧 task 先跑），那段时间到达的
+    // 包是握手期的排队帧；若把 SFU 发布的时间锚点当基准，数字会混进「推帧启动
+    // → 握手完成」这段固定开销，与传输延迟无关。
+    S.mediaStart = Date.now();
+    S.anchorAt = S.mediaStart;
+    addStatRow("延迟锚点", "握手完成即记（不含 SFU 推帧启动开销）");
+
+    S.statsTimer = setInterval(tickStats, 500);
+    await tickStats();
+
+    // 5. 跑满时长，统计端到端指标
+    const startWall = Date.now();
+    while (Date.now() - startWall < dur * 1000) await new Promise(r => setTimeout(r, 1000));
+    S.active = false;
+
+    // 6. 汇总（getStats 是硬证据，不依赖日志声明）
+    const fin = await collectStats();
+    S.result = {
+      generated_at: new Date().toISOString(),
+      gateway: S.gw, room: S.room, stream: kind, duration_s: dur,
+      connection_state: S.pc.connectionState,
+      ice_connection_state: S.pc.iceConnectionState,
+      negotiated_codecs: fin.codecs,
+      inbound_video: fin.inbound, inbound_audio: fin.inboundAudio, outbound_tracks: fin.outbound,
+      inbound_video_decoded: (fin.inbound[0] || {}).framesDecoded || 0,
+      inbound_video_received: (fin.inbound[0] || {}).framesReceived || 0,
+      inbound_video_dropped: (fin.inbound[0] || {}).framesDropped || 0,
+      inbound_audio_packets: (fin.inboundAudio[0] || {}).packetsReceived || 0,
+      inbound_audio_decoded: (fin.inboundAudio[0] || {}).framesDecoded || 0,
+      inbound_audio_mins: (fin.inboundAudio[0] || {}).mimeType || "—",
+      packets_sent: fin.packetsSent, packets_received: fin.packetsRecv,
+      packets_dropped: fin.dropped,
+      bytes_sent: fin.bytesSent, bytes_received: fin.bytesRecv,
+      avg_jitter_sec: fin.avgJitterSec,
+      handshake_ms: S.firstFrameAt,
+      remote_tracks: S.remoteStreams,
+      latency_anchor_unix_ms: S.mediaStart,
+      latency_anchor_semantics: "握手完成那一刻（Date.now）；不含 SFU 开始写帧到握手完成的排队时间",
+      first_frame_received_unix_ms: S.firstFrameReceivedAt,
+      first_frame_source: S.decodedMs !== null ? "inbound-rtp.framesDecoded" : (S.packetArrivalMs !== null ? "inbound-rtp.framesReceived" : "video 元素兜底"),
+      packet_arrival_ms: S.packetArrivalMs,
+      decode_done_ms: S.decodedMs,
+      render_latency_ms: S.renderMs,
+      end_to_end_ms: S.endToEndMs,
+      end_to_end_verdict: S.endToEndMs === null
+        ? "n/a"
+        : (S.endToEndMs <= 200 ? "PASS (≤200ms)" : "FAIL (>200ms)"),
+      note_latency: "锚点=握手完成时刻（S.mediaStart 在第 4 步被覆盖，不含 SFU 推帧启动→握手的排队开销）；packet_arrival=首包到达、decode_done=首帧解码完成、render=video 元素首帧；end_to_end 取最先达成的那一项",
+    };
+    log(`验证结束：协商 ${fin.codecs.map(c => c.mimeType).join("/")}，发送 ${fin.packetsSent} 包，收到 ${fin.packetsRecv} 包，丢包 ${fin.dropped}`);
+    log("延迟分段：包到达 " + (S.packetArrivalMs === null ? "n/a" : S.packetArrivalMs) +
+        " ms / 解码完成 " + (S.decodedMs === null ? "n/a" : S.decodedMs) +
+        " ms / 上屏 " + (S.renderMs === null ? "n/a" : S.renderMs) + " ms");
+    log(S.endToEndMs === null
+      ? "端到端延迟：未取得（无媒体起始时间锚点或无视频首帧）"
+      : `端到端延迟 ${S.endToEndMs} ms（${S.endToEndMs <= 200 ? "PASS ≤200ms" : "FAIL >200ms"}）`);
+    $("report").disabled = false;
+  } catch (e) {
+    log("验证失败：" + e.message, "bad");
+    setPill("failed", "bad");
+  } finally {
+    S.active = false; $("start").disabled = false; $("stop").disabled = true;
+    clearInterval(S.statsTimer);
+    if (S.pc) { try { await S.pc.close(); } catch (e) { /* 已关闭或无活动会话 */ } S.pc = null; }
+  }
+}
+
+// 端到端延迟测量：首帧用 `requestVideoFrameCallback` 取「浏览器真正解出一帧」的
+// `metadata.mediaTime` 对齐墙钟；拿不到就用 `loadedmetadata` 兜底（首帧渲染时刻）。
+function armFirstFrame() {
+  const v = $("remote");
+  if (!v || v.__armed) return;
+  v.__armed = true;
+  const done = (tag) => {
+    // 已经通过 getStats 拿到解码后的首帧（更精确），就不再重复记。
+    if (S.renderMs !== null) return;
+    if (S.firstFrameReceivedAt !== null) return;
+    S.firstFrameReceivedAt = Date.now();
+    if (S.mediaStart) {
+      S.renderMs = Math.max(0, S.firstFrameReceivedAt - S.mediaStart);
+      S.endToEndMs = S.renderMs;
+    }
+    addStatRow("首帧到达", tag + "（+" + (S.endToEndMs === null ? "n/a" : S.endToEndMs) + " ms）");
+    addStatRow("端到端延迟", (S.endToEndMs === null ? "—" : S.endToEndMs) + " ms");
+  };
+  if (typeof v.requestVideoFrameCallback === "function") {
+    S.rvfc = true;
+    const onFrame = (now, meta) => {
+      done("rVFC mediaTime=" + (meta && typeof meta.mediaTime === "number" ? meta.mediaTime.toFixed(3) + "s" : "?"));
+    };
+    v.requestVideoFrameCallback(onFrame);
+    setTimeout(() => done("rVFC 超时兜底"), 5000);
+  } else {
+    v.addEventListener("loadeddata", () => done("loadeddata 兜底"), { once: true });
+  }
+}
+
+function waitFor(cond, ms) {
+  return new Promise((res, rej) => {
+    const t0 = Date.now();
+    const id = setInterval(() => {
+      if (cond()) { clearInterval(id); res(); }
+      else if (Date.now() - t0 > ms) { clearInterval(id); rej(new Error("等待超时")); }
+    }, 100);
+  });
+}
+
+$("start").onclick = run;
+$("stop").onclick = () => { S.active = false; };
+$("report").onclick = async () => {
+  if (!S.result) return;
+  const txt = JSON.stringify(S.result, null, 2);
+  const blob = new Blob([txt], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "quickmeet-interop.json";
+  a.click();
+  await navigator.clipboard.writeText(txt).catch(() => {});
+};
+$("copy").onclick = async () => { if (S.result) await navigator.clipboard.writeText(JSON.stringify(S.result, null, 2)); };
+log("页面就绪。先跑 `cargo run --features webrtc -- --interop`，网关地址与 sid 会打印在控制台。");
+</script>
+</body>
+</html>

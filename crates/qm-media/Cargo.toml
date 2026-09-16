@@ -11,6 +11,10 @@ repository.workspace = true
 [dependencies]
 qm-common = { path = "../qm-common" }
 bytes = { workspace = true }
+# `webrtc` feature 开启时 lib 目标直接用 tokio（`on_track` 里 `tokio::spawn`、
+# `wait_tracks` 的 `tokio::time::sleep` 忙等），所以不能只放在 dev-dependencies。
+tokio = { workspace = true, optional = true }
+futures = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
@@ -26,6 +30,16 @@ vpx = { version = "0.3", optional = true }
 # 用 optional + `webrtc` feature 一起门控；默认构建不会拉取它。
 webrtc = { workspace = true, optional = true }
 
+# webrtc-sctp 必须钉死 0.17.1：0.17.2 给 `association::Config` 新增了 `mtu`
+# 字段，而 webrtc 0.17.1 的 `sctp_transport` 仍按旧 Config 构造，会报
+# `error[E0063]: missing field mtu`（上游破损组合）。Cargo 按 semver 默认会
+# 选到 0.17.2，所以这里必须显式钉住。
+webrtc-sctp = "=0.17.1"
+
+# webrtc 全家桶用 `log` 打调试信息，测试里挂一个 eprintln logger 才能看到
+# ICE/DTLS/SRTP 的真实行为（见 `peer_connection::install_stderr_logger`）。
+log = { version = "0.4", optional = true }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
@@ -34,4 +48,4 @@ default = []
 native-opus = ["dep:opus"]
 native-h264 = ["dep:openh264"]
 native-vp8 = ["dep:vpx"]
-webrtc = ["dep:webrtc"]
+webrtc = ["dep:webrtc", "dep:tokio", "dep:futures", "dep:log"]
