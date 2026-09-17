@@ -1,0 +1,63 @@
+[2m2026-09-17T08:19:17.6032195+08:00[0m [32m INFO[0m main ThreadId(01) [2mqm_common::logging[0m[2m:[0m tracing subscriber 就绪 [3mdispatcher_already_set[0m[2m=[0mtrue
+[2m2026-09-17T08:19:17.6037166+08:00[0m [32m INFO[0m main ThreadId(01) [2mqm_common::config[0m[2m:[0m QuickMeet 配置已加载 [3msrc[0m[2m=[0mConfigSource { default_file: true, local_file: false, env_overrides: 0 } [3mmedia_port[0m[2m=[0m8080 [3mcidrs[0m[2m=[0m["192.168.0.0/24"]
+[2m2026-09-17T08:19:17.6038279+08:00[0m [32m INFO[0m main ThreadId(01) [2mqm_common::logging[0m[2m:[0m tracing subscriber 就绪 [3mdispatcher_already_set[0m[2m=[0mtrue
+[2m2026-09-17T08:19:17.6041201+08:00[0m [32m INFO[0m main ThreadId(01) [2mqm_demo[0m[2m:[0m QuickMeet demo 启动 [3mmedia_port[0m[2m=[0m8080 [3msignaling_port[0m[2m=[0m8081 [3mcidrs[0m[2m=[0m["192.168.0.0/24"] [3mbind[0m[2m=[0m127.0.0.1
+[interop] 码流资产已校验：VP8 30 帧 / H.264 30 组 / Opus 31 包
+[2m2026-09-17T08:19:17.6073353+08:00[0m [32m INFO[0m tokio-rt-worker ThreadId(06) [2mqm_signaling::ice_gateway[0m[2m:[0m ICE 网关启动（SDP/ICE 互换 + 本地静态页） [3mhost[0m[2m=[0m127.0.0.1 [3mport[0m[2m=[0m8083
+
+=== QuickMeet 浏览器互通（YEJ-110）===
+网关   : http://127.0.0.1:8083/
+会话   : sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 room=rep_vp8_2
+本端流 : 2 条（video/VP8 / audio/opus）
+等浏览器打开验证页并点「开始互通」；最长等 90s。
+实时观察 : http://127.0.0.1:8083/sessions
+[2m2026-09-17T08:19:30.6427563+08:00[0m [32m INFO[0m tokio-rt-worker ThreadId(09) [2mqm_signaling::ice_gateway[0m[2m:[0m 已把浏览器 mDNS 候选改写为真实字面 IP（webrtc-rs 无法解析 Chrome 的 mDNS 应答） [3msid[0m[2m=[0m3665e61f-a8d0-4087-a722-3fe4468c8bb4 [3mbefore[0m[2m=[0mcandidate:649187423 1 udp 2113937151 9d35f413-2dcc-4e54-9493-84b1e3dbd363.local 62423 typ host generation 0 ufrag K33v network-cost 999 [3mafter[0m[2m=[0mcandidate:649187423 1 udp 2113937151 127.0.0.1 62423 typ host generation 0 ufrag K33v network-cost 999
+[2m2026-09-17T08:19:30.6438328+08:00[0m [32m INFO[0m tokio-rt-worker ThreadId(02) [2mqm_signaling::ice_gateway[0m[2m:[0m 已把浏览器 mDNS 候选改写为真实字面 IP（webrtc-rs 无法解析 Chrome 的 mDNS 应答） [3msid[0m[2m=[0m3665e61f-a8d0-4087-a722-3fe4468c8bb4 [3mbefore[0m[2m=[0mcandidate:649187423 1 udp 2113937151 9d35f413-2dcc-4e54-9493-84b1e3dbd363.local 62425 typ host generation 0 ufrag K33v network-cost 999 [3mafter[0m[2m=[0mcandidate:649187423 1 udp 2113937151 127.0.0.1 62425 typ host generation 0 ufrag K33v network-cost 999
+[interop] 收到浏览器 offer（5350 字节）
+[2m2026-09-17T08:19:30.8118807+08:00[0m [32m INFO[0m            main ThreadId(01) [2mwebrtc::peer_connection[0m[2m:[0m signaling state changed to have-remote-offer
+[2m2026-09-17T08:19:30.8538239+08:00[0m [32m INFO[0m            main ThreadId(01) [2mwebrtc_ice::mdns[0m[2m:[0m mDNS is using 0.0.0.0:5353 as dest_addr
+[2m2026-09-17T08:19:30.8663859+08:00[0m [32m INFO[0m tokio-rt-worker ThreadId(09) [2mwebrtc_mdns::conn[0m[2m:[0m Looping and listening Ok(0.0.0.0:5353)
+[2m2026-09-17T08:19:30.8742266+08:00[0m [32m INFO[0m tokio-rt-worker ThreadId(02) [2mwebrtc_ice::agent::agent_internal[0m[2m:[0m [controlled]: Setting new connection state: Checking
+[2m2026-09-17T08:19:30.8746084+08:00[0m [33m WARN[0m tokio-rt-worker ThreadId(02) [2mwebrtc_ice::agent::agent_internal[0m[2m:[0m [controlled]: pingAllCandidates called with no candidate pairs. Connection is not possible yet.
+[2m2026-09-17T08:19:30.8746347+08:00[0m [32m INFO[0m tokio-rt-worker ThreadId(09) [2mwebrtc::peer_connection[0m[2m:[0m ICE connection state changed: checking
+[2m2026-09-17T08:19:30.8747194+08:00[0m [32m INFO[0m tokio-rt-worker ThreadId(09) [2mwebrtc::peer_connection[0m[2m:[0m peer connection state changed: connecting
+[2m2026-09-17T08:19:30.8755991+08:00[0m [32m INFO[0m            main ThreadId(01) [2mwebrtc::peer_connection[0m[2m:[0m signaling state changed to stable
+[interop] 已回 answer（2623 字节）
+[interop] 收到浏览器 candidate #1（sdpMid=0 sdpMLineIndex=0）
+[interop]   原文: candidate:649187423 1 udp 2113937151 127.0.0.1 62423 typ host generation 0 ufrag K33v network-cost 999
+[2m2026-09-17T08:19:30.8784925+08:00[0m [32m INFO[0m tokio-rt-worker ThreadId(05) [2mqm_demo::interop[0m[2m:[0m 已接收浏览器 ICE candidate [3msid[0m[2m=[0m167c0aa2-f74b-4dda-8c28-5a20a81a3160 [3mindex[0m[2m=[0m1 [3mcomplete[0m[2m=[0mtrue
+[interop] 收到浏览器 candidate #2（sdpMid=1 sdpMLineIndex=1）
+[interop]   原文: candidate:649187423 1 udp 2113937151 127.0.0.1 62425 typ host generation 0 ufrag K33v network-cost 999
+[2m2026-09-17T08:19:30.8791297+08:00[0m [32m INFO[0m tokio-rt-worker ThreadId(05) [2mqm_demo::interop[0m[2m:[0m 已接收浏览器 ICE candidate [3msid[0m[2m=[0m167c0aa2-f74b-4dda-8c28-5a20a81a3160 [3mindex[0m[2m=[0m2 [3mcomplete[0m[2m=[0mtrue
+[2m2026-09-17T08:19:30.8793805+08:00[0m [33m WARN[0m tokio-rt-worker ThreadId(04) [2mwebrtc_ice::agent::agent_internal[0m[2m:[0m [controlled]: pingAllCandidates called with no candidate pairs. Connection is not possible yet.
+[2m2026-09-17T08:19:30.8782466+08:00[0m [33m WARN[0m tokio-rt-worker ThreadId(02) [2mwebrtc_ice::agent::agent_gather[0m[2m:[0m [controlled]: could not listen udp ::100: io error: 在其上下文中，该请求的地址无效。 (os error 10049)
+[2m2026-09-17T08:19:30.8802028+08:00[0m [33m WARN[0m tokio-rt-worker ThreadId(02) [2mwebrtc_ice::agent::agent_gather[0m[2m:[0m [controlled]: could not listen udp 169.254.33.14: io error: 在其上下文中，该请求的地址无效。 (os error 10049)
+[2m2026-09-17T08:19:30.8808765+08:00[0m [33m WARN[0m tokio-rt-worker ThreadId(02) [2mwebrtc_ice::agent::agent_gather[0m[2m:[0m [controlled]: could not listen udp 169.254.94.73: io error: 在其上下文中，该请求的地址无效。 (os error 10049)
+[2m2026-09-17T08:19:30.8810475+08:00[0m [33m WARN[0m tokio-rt-worker ThreadId(02) [2mwebrtc_ice::agent::agent_gather[0m[2m:[0m [controlled]: could not listen udp 80fe::ea06:ff56:aefe:d8eb: io error: 在其上下文中，该请求的地址无效。 (os error 10049)
+[interop] 已发布 SFU candidate #1（sdpMid=0 sdpMLineIndex=0 video 全文 64 字节）
+[interop]   原文: candidate:2300753576 1 udp 2130706431 192.168.0.7 62617 typ host
+[2m2026-09-17T08:19:31.1165388+08:00[0m [32m INFO[0m tokio-rt-worker ThreadId(09) [2mwebrtc_ice::agent::agent_internal[0m[2m:[0m [controlled]: Setting new connection state: Connected
+[2m2026-09-17T08:19:31.116859+08:00[0m [32m INFO[0m tokio-rt-worker ThreadId(04) [2mwebrtc::peer_connection[0m[2m:[0m ICE connection state changed: connected
+[2m2026-09-17T08:19:31.1344133+08:00[0m [32m INFO[0m tokio-rt-worker ThreadId(07) [2mwebrtc::peer_connection[0m[2m:[0m peer connection state changed: connected
+[interop] 媒体起始墙钟 1789604371177 ms（首帧真实写入；已通过 /session/167c0aa2-f74b-4dda-8c28-5a20a81a3160/meta 发布）
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=connected tracks=2 rtp_pkts=134 frames_sent=111 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=connected tracks=2 rtp_pkts=310 frames_sent=242 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=connected tracks=2 rtp_pkts=490 frames_sent=372 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=connected tracks=2 rtp_pkts=670 frames_sent=503 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=connected tracks=2 rtp_pkts=849 frames_sent=634 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=connected tracks=2 rtp_pkts=1028 frames_sent=765 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=connected tracks=2 rtp_pkts=1209 frames_sent=897 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=connected tracks=2 rtp_pkts=1390 frames_sent=1027 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=connected tracks=2 rtp_pkts=1566 frames_sent=1158 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=connected tracks=2 rtp_pkts=1742 frames_sent=1289 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=connected tracks=2 rtp_pkts=1921 frames_sent=1420 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=connected tracks=2 rtp_pkts=2103 frames_sent=1551 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=connected tracks=2 rtp_pkts=2271 frames_sent=1681 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=connected tracks=2 rtp_pkts=2271 frames_sent=1740 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=connected tracks=2 rtp_pkts=2271 frames_sent=1761 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[2m2026-09-17T08:20:01.878549+08:00[0m [32m INFO[0m tokio-rt-worker ThreadId(03) [2mwebrtc_ice::agent::agent_internal[0m[2m:[0m [controlled]: Setting new connection state: Disconnected
+[2m2026-09-17T08:20:01.8812578+08:00[0m [32m INFO[0m tokio-rt-worker ThreadId(03) [2mwebrtc::peer_connection[0m[2m:[0m ICE connection state changed: disconnected
+[2m2026-09-17T08:20:01.8824548+08:00[0m [32m INFO[0m tokio-rt-worker ThreadId(03) [2mwebrtc::peer_connection[0m[2m:[0m peer connection state changed: disconnected
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=disconnected tracks=2 rtp_pkts=2271 frames_sent=1769 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=disconnected tracks=2 rtp_pkts=2271 frames_sent=1769 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
+[interop] sid=167c0aa2-f74b-4dda-8c28-5a20a81a3160 state=disconnected tracks=2 rtp_pkts=2271 frames_sent=1769 cands_local=1 cands_remote=2 codecs=["audio/opus/48000", "video/VP8/90000"]
