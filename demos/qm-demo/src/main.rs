@@ -4,6 +4,8 @@
 //!   cargo run --release                          # 输出三 codec 收发兼容验证报告
 //!   cargo run --release -- --config ./config      # 使用自定义配置目录
 //!   cargo run --release -- --signal               # 顺带在配置的内网地址上启动信令服务
+//!   cargo run -p qm-demo --features webrtc -- --interop --stream camera
+//!   cargo run -p qm-demo --features webrtc -- --interop --stream screen
 //!
 //! 默认配置（见 `config/default.toml`）：
 //!   媒体端口 8080、信令端口 8081、内网 192.168.0.0/24、绑 192.168.0.10。
@@ -13,6 +15,10 @@
 use std::sync::Arc;
 
 use anyhow::Context;
+
+#[cfg(feature = "webrtc")]
+mod interop;
+
 use clap::Parser;
 use qm_common::{config, logging};
 
@@ -46,6 +52,32 @@ struct Args {
     /// 把验证报告以 JSON 写到 data/ 下（本地落盘，符合数据本地化约束）
     #[arg(long)]
     json_report: bool,
+
+    /// 浏览器互通模式：起 ICE 网关 + SFU 侧真实 PeerConnection，等验证页接入
+    /// （需要 `--features webrtc`，入口见 `src/interop.rs`）
+    #[cfg(feature = "webrtc")]
+    #[arg(long)]
+    interop: bool,
+
+    /// `--interop` 的房间号（浏览器与 SFU 靠它配对）
+    #[cfg(feature = "webrtc")]
+    #[arg(long, default_value = "interop")]
+    room: String,
+
+    /// `--interop` 的媒体流类型：`camera`（VP8 目标）或 `screen`（H.264 目标）
+    #[cfg(feature = "webrtc")]
+    #[arg(long, default_value = "camera")]
+    stream: String,
+
+    /// `--interop` 的视频目标改成 H.264（否则 `camera` 默认 VP8）
+    #[cfg(feature = "webrtc")]
+    #[arg(long)]
+    h264: bool,
+
+    /// `--interop` 最长等待秒数（浏览器提交 offer 的超时）
+    #[cfg(feature = "webrtc")]
+    #[arg(long, default_value_t = 300)]
+    duration: u64,
 }
 
 /// 主流程。
@@ -66,6 +98,13 @@ fn run() -> anyhow::Result<()> {
         bind = %cfg.network.bind_host,
         "QuickMeet demo 启动"
     );
+
+    // 互通模式是独立会话：不起信令/集群，跑完浏览器会话就退出。
+    // 必须在 `cfg` 被下面的 `--signal` 分支 move 之前读。
+    #[cfg(feature = "webrtc")]
+    if args.interop {
+        return run_interop_mode(&args, cfg.media.port);
+    }
 
     print_codec_report(args.frames)?;
     save_json_report(&cfg, args.frames, args.json_report)?;
@@ -93,6 +132,29 @@ fn run() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// 互通模式入口：网关与 SFU 同进程，验证页地址打印在横幅里。
+///
+/// 网关端口固定 8080 + 3（媒体端口 8080 的下一个空闲位），与
+/// `run_probe.sh` / 报告里的可复现命令保持一致。
+#[cfg(feature = "webrtc")]
+fn run_interop_mode(args: &Args, media_port: u16) -> anyhow::Result<()> {
+    let streams = interop::build_streams(&args.stream, args.h264);
+    let bind = args
+        .bind
+        .clone()
+        .unwrap_or_else(|| "127.0.0.1".to_string());
+    let media_port = media_port;
+    let gateway_port = media_port.checked_add(3).unwrap_or(8083);
+    let deadline = std::time::Duration::from_secs(args.duration);
+
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(async move {
+            interop::run_interop_session(args.room.clone(), streams, deadline, gateway_port, bind).await
+        })
 }
 
 /// 打印三 codec 的收发兼容验证报告（验收标准 3 的可复现结果）。

@@ -23,3 +23,9 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 anyhow = { workspace = true }
 chrono = { workspace = true }
+
+[features]
+default = []
+# 浏览器互通入口（`--interop`）需要 webrtc-rs；默认构建不拉取它。
+# 用法：cargo run -p qm-demo --features webrtc -- --interop --stream camera
+webrtc = ["qm-media/webrtc"]

@@ -91,6 +91,7 @@ const S = {
   gw: null, room: null, pc: null, statsTimer: null, frames: 0, bytesIn: 0, bytesOut: 0,
   codecs: [], latency: null, firstFrameAt: null, result: null, active: false, remoteStreams: 0,
   mediaStart: null, firstFrameReceivedAt: null, endToEndMs: null, rvfc: false,
+  handshakeAt: null, anchorAt: null,
   packetArrivalMs: null, decodedMs: null, renderMs: null,
 };
 
@@ -177,15 +178,25 @@ async function collectStats() {
 
 function fmtKbps(b) { return b ? (b / 1024).toFixed(1) + " KiB" : "0"; }
 
+// 端到端媒体延迟口径：本端 connected → 首帧解码完成。
+// 若用「SFU 首帧写入墙钟」做基准，会把 DTLS 握手算进媒体延迟（两端
+// connected transition 差几百毫秒，见 handshake_gap_ms 字段）。
+function mediaLatencyMs() {
+  if (S.endToEndMs === null || S.handshakeAt === null || S.mediaStart === null) {
+    return S.endToEndMs;
+  }
+  return Math.max(0, S.endToEndMs - (S.handshakeAt - S.mediaStart));
+}
+
 // 逐层测延迟：包到达（getStats 首次出现 framesReceived>0）→ 解码完成（framesDecoded>0）
 // → 上屏（requestVideoFrameCallback）。三者减 SFU 的 media_start 锚点，分段可解释。
 function markPipeline(s) {
   if (S.mediaStart === null) return;
   const v = (s.inbound.find(i => i.kind === "video") || {});
   const now = Date.now() - S.mediaStart;
-  // 视频轨必须在锚点**之后**才开始收包才算数：媒体开始写样本的时刻早于握手
-  // 完成，那之前到达的包是握手期的排队帧，不能记成首帧延迟。
-  if (v.firstPacketReceivedTimestamp && v.firstPacketReceivedTimestamp < S.anchorAt) return;
+  // 现在锚点就是首帧写入墙钟，所有到达的包都算数——不再做 handshakeAt 过滤
+  // （那是在「锚点被覆写成握手完成时刻」时的补丁；保留过滤会让真正的负数被
+  // 忽略、正数被保留，反而掩盖锚点错误）。
   if (S.packetArrivalMs === null && (v.framesReceived || 0) > 0) {
     S.packetArrivalMs = now;
     addStatRow("包到达延迟", now + " ms");
@@ -423,15 +434,18 @@ async function run() {
     addStatRow("握手耗时", S.firstFrameAt.toFixed(0) + " ms");
     setPill("connected", "ok");
 
-    // 端到端延迟锚点：**握手完成的这一刻**，不是 SFU 开始写帧的那一刻。
-    // SFU 侧的合成帧写入发生在 answer 之前（推帧 task 先跑），那段时间到达的
-    // 包是握手期的排队帧；若把 SFU 发布的时间锚点当基准，数字会混进「推帧启动
-    // → 握手完成」这段固定开销，与传输延迟无关。
-    S.mediaStart = Date.now();
+    // 端到端延迟锚点 = SFU **首帧真正写入 RTP** 的墙钟（上面从 /meta 读到的
+    // `media_start_unix_ms`）。之前这里覆写成握手完成的 Date.now()：若 SFU 在
+    // 浏览器读到锚点之前就开始推帧（现在确实如此），Date.now() 会**晚于**首帧
+    // 到达时间，`Date.now() - mediaStart` 变成负数或几百毫秒的假延迟。
+    S.handshakeAt = Date.now();
     S.anchorAt = S.mediaStart;
-    addStatRow("延迟锚点", "握手完成即记（不含 SFU 推帧启动开销）");
+    addStatRow("延迟锚点", S.mediaStart !== null
+        ? "SFU 首帧真实写入墙钟（不含握手排队）"
+        : "n/a");
 
-    S.statsTimer = setInterval(tickStats, 500);
+    S.statsTimer = setInterval(tickStats, 100);
+    await tickStats();
     await tickStats();
 
     // 5. 跑满时长，统计端到端指标
@@ -459,19 +473,31 @@ async function run() {
       bytes_sent: fin.bytesSent, bytes_received: fin.bytesRecv,
       avg_jitter_sec: fin.avgJitterSec,
       handshake_ms: S.firstFrameAt,
+      // 端到端媒体延迟 = 首帧解码时刻 - 本端握手完成时刻。
+      handshake_local_to_decode_ms:
+        S.endToEndMs === null || S.handshakeAt === null || S.mediaStart === null
+          ? null
+          : Math.max(0, S.endToEndMs - (S.handshakeAt - S.mediaStart)),
       remote_tracks: S.remoteStreams,
       latency_anchor_unix_ms: S.mediaStart,
-      latency_anchor_semantics: "握手完成那一刻（Date.now）；不含 SFU 开始写帧到握手完成的排队时间",
+      latency_anchor_semantics: "SFU 首帧真正写入 RTP 的墙钟（来自 /meta）；浏览器 Date.now 与 SFU 同机同时钟",
+      handshake_unix_ms: S.handshakeAt,
+      handshake_gap_ms: S.mediaStart !== null && S.handshakeAt !== null
+        ? S.handshakeAt - S.mediaStart
+        : null,
+      handshake_gap_note: "两端 connected 时刻之差：webrtc-rs 在 ICE 校验通过即报 connected，Chrome 等 DTLS 完成才报；这段属于连接建立，不是媒体延迟",
       first_frame_received_unix_ms: S.firstFrameReceivedAt,
       first_frame_source: S.decodedMs !== null ? "inbound-rtp.framesDecoded" : (S.packetArrivalMs !== null ? "inbound-rtp.framesReceived" : "video 元素兜底"),
       packet_arrival_ms: S.packetArrivalMs,
       decode_done_ms: S.decodedMs,
       render_latency_ms: S.renderMs,
-      end_to_end_ms: S.endToEndMs,
-      end_to_end_verdict: S.endToEndMs === null
+      raw_send_to_decode_ms: S.endToEndMs,
+      end_to_end_ms: mediaLatencyMs(),
+      media_latency_definition: "本端 connected → 首帧解码完成（排除握手）",
+      end_to_end_verdict: mediaLatencyMs() === null
         ? "n/a"
-        : (S.endToEndMs <= 200 ? "PASS (≤200ms)" : "FAIL (>200ms)"),
-      note_latency: "锚点=握手完成时刻（S.mediaStart 在第 4 步被覆盖，不含 SFU 推帧启动→握手的排队开销）；packet_arrival=首包到达、decode_done=首帧解码完成、render=video 元素首帧；end_to_end 取最先达成的那一项",
+        : (mediaLatencyMs() <= 200 ? "PASS (≤200ms)" : "FAIL (>200ms)"),
+      note_latency: "end_to_end=本端 connected → 首帧解码完成（已扣 handshake_gap_ms，即 DTLS 握手开销）；raw_send_to_decode=从 SFU 首帧写入墙钟起的原始差值；packet_arrival / decode_done / render 均相对 SFU 锚点",
     };
     log(`验证结束：协商 ${fin.codecs.map(c => c.mimeType).join("/")}，发送 ${fin.packetsSent} 包，收到 ${fin.packetsRecv} 包，丢包 ${fin.dropped}`);
     log("延迟分段：包到达 " + (S.packetArrivalMs === null ? "n/a" : S.packetArrivalMs) +

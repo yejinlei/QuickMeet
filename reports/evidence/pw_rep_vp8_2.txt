@@ -1,0 +1,228 @@
+=== start: room=rep_vp8_2 stream=camera dur=25
+[console] [QM-INTEROP] ontrack audio d63ff661-d0b7-4006-ad74-94cacc0f07ef
+[console] [QM-INTEROP] ontrack video f31487a2-ebff-4c4f-bff9-03f06dafa326
+=== BROWSER RESULT JSON ===
+{
+  "generated_at": "2026-09-17T00:19:56.865Z",
+  "gateway": "http://127.0.0.1:8083",
+  "room": "rep_vp8_2",
+  "stream": "camera",
+  "duration_s": 25,
+  "connection_state": "connected",
+  "ice_connection_state": "connected",
+  "negotiated_codecs": [
+    {
+      "clockRate": 48000,
+      "mimeType": "audio/opus",
+      "payloadType": 111
+    },
+    {
+      "clockRate": 90000,
+      "mimeType": "video/VP8",
+      "payloadType": 96
+    },
+    {
+      "clockRate": 48000,
+      "mimeType": "audio/opus",
+      "payloadType": 111
+    },
+    {
+      "clockRate": 90000,
+      "mimeType": "video/VP8",
+      "payloadType": 96
+    }
+  ],
+  "inbound_video": [
+    {
+      "kind": "video",
+      "framesDecoded": 389,
+      "framesReceived": 389,
+      "framesDropped": 0,
+      "jitterBufferDelay": 3.426294,
+      "framesPerSecond": 15,
+      "mimeType": "",
+      "bytesReceived": 901280,
+      "packetsReceived": 907,
+      "firstPacketReceivedTimestamp": 0
+    }
+  ],
+  "inbound_audio": [
+    {
+      "kind": "audio",
+      "framesDecoded": 0,
+      "framesReceived": 0,
+      "framesPerSecond": 0,
+      "mimeType": "",
+      "bytesReceived": 113119,
+      "packetsReceived": 1283,
+      "packetsDiscarded": 0,
+      "jitterBufferDelay": 45561.6,
+      "jitterBufferEmittedCount": 1229760,
+      "totalSamplesDecoded": 0,
+      "playoutDelayHint": 0,
+      "firstPacketReceivedTimestamp": 0
+    }
+  ],
+  "outbound_tracks": [
+    {
+      "kind": "audio",
+      "framesEncoded": 0,
+      "framesSent": 0,
+      "mimeType": "",
+      "bytesSent": 77208,
+      "packetsSent": 1285,
+      "framesPerSecond": 0
+    },
+    {
+      "kind": "video",
+      "framesEncoded": 514,
+      "framesSent": 514,
+      "mimeType": "",
+      "bytesSent": 755216,
+      "packetsSent": 984,
+      "framesPerSecond": 20
+    }
+  ],
+  "inbound_video_decoded": 389,
+  "inbound_video_received": 389,
+  "inbound_video_dropped": 0,
+  "inbound_audio_packets": 1283,
+  "inbound_audio_decoded": 0,
+  "inbound_audio_mins": "—",
+  "packets_sent": 2269,
+  "packets_received": 2190,
+  "packets_dropped": 0,
+  "bytes_sent": 832424,
+  "bytes_received": 1014399,
+  "avg_jitter_sec": 0.0035,
+  "handshake_ms": 1226.3999999761581,
+  "handshake_local_to_decode_ms": 3,
+  "remote_tracks": 2,
+  "latency_anchor_unix_ms": 1789604371177,
+  "latency_anchor_semantics": "SFU 首帧真正写入 RTP 的墙钟（来自 /meta）；浏览器 Date.now 与 SFU 同机同时钟",
+  "handshake_unix_ms": 1789604371840,
+  "handshake_gap_ms": 663,
+  "handshake_gap_note": "两端 connected 时刻之差：webrtc-rs 在 ICE 校验通过即报 connected，Chrome 等 DTLS 完成才报；这段属于连接建立，不是媒体延迟",
+  "first_frame_received_unix_ms": 1789604371184,
+  "first_frame_source": "inbound-rtp.framesDecoded",
+  "packet_arrival_ms": 666,
+  "decode_done_ms": 666,
+  "render_latency_ms": null,
+  "raw_send_to_decode_ms": 666,
+  "end_to_end_ms": 3,
+  "media_latency_definition": "本端 connected → 首帧解码完成（排除握手）",
+  "end_to_end_verdict": "PASS (≤200ms)",
+  "note_latency": "end_to_end=本端 connected → 首帧解码完成（已扣 handshake_gap_ms，即 DTLS 握手开销）；raw_send_to_decode=从 SFU 首帧写入墙钟起的原始差值；packet_arrival / decode_done / render 均相对 SFU 锚点"
+}
+=== AUDIO DECODE EVIDENCE (MediaStreamDestination PCM) ===
+{
+  "ok": true,
+  "srcDesc": true,
+  "connected": true,
+  "trackKind": "audio",
+  "ctxState": "running",
+  "sample_interval_ms": 50,
+  "measured_windows": 611,
+  "windows_with_audio": 511,
+  "coverage_pct": 83.6,
+  "max_peak": 17,
+  "mean_rms": 9.193,
+  "first_audio_window_ms": 9801,
+  "last_audio_window_ms": 35463,
+  "voiced_span_ms": 25662,
+  "expected_span_ms": 25500,
+  "gap_count": 510,
+  "gap_min_ms": 36,
+  "gap_p50_ms": 50,
+  "gap_p95_ms": 52,
+  "gap_max_ms": 100,
+  "interrupts_over_150ms": 0,
+  "interrupt_gaps_ms": [],
+  "continuous": true
+}
+=== BROWSER STATS ===
+网关
+http://127.0.0.1:8083/healthz
+本端最大分辨率
+3840x2160
+本端最大帧率
+20
+本端实际分辨率
+640x480
+本端实际帧率
+20
+远端轨道数
+2
+对端 SDP 字节
+2623
+ICE
+connected
+状态
+connected
+ICE 传输
+connected
+首帧到达
+rVFC mediaTime=0.000s（+n/a ms）
+端到端延迟
+— ms
+收到 SFU candidate
+1
+SFU 媒体起始
+1789604371177
+握手耗时
+1226 ms
+延迟锚点
+SFU 首帧真实写入墙钟（不含握手排队）
+包到达延迟
+666 ms
+解码完成延迟
+666 ms
+远端视频编解码
+—
+远端音频编解码
+—
+远端收到视频包
+907
+远端收到音频包
+1283
+发送 RTP 包
+2269
+接收 RTP 包
+2190
+发送字节
+812.9 KiB
+接收字节
+990.6 KiB
+抖动（均值）
+3.50 ms
+远端视频帧率
+15
+远端视频已解码帧
+389
+远端视频已收帧
+389
+远端视频丢帧
+0
+协商 codec 列表
+a:opus/48000, v:VP8/90000, a:opus/48000, v:VP8/90000
+=== BROWSER LOG ===
+[00:19:27.131] 网关 http://127.0.0.1:8083 房间 rep_vp8_2 流 camera 时长 25s
+[00:19:27.336] 网关存活：ice-gateway，会话数 1（媒体走 ICE 直连，网关不经手媒体字节）
+[00:19:27.599] 会话 3665e61f-a8d0-4087-a722-3fe4468c8bb4
+[00:19:30.599] 本端流：1 视频 / 1 音频 最大分辨率 3840x2160 最大帧率 20
+[00:19:30.605] 本端实际采集 640x480@20fps
+[00:19:31.060] 收到远端轨道 audio (d63ff661-d0b7-4006-ad74-94cacc0f07ef)
+[00:19:31.064] 收到远端轨道 video (f31487a2-ebff-4c4f-bff9-03f06dafa326)
+[00:19:31.069] answer 字节数 2623
+[00:19:31.071] answer 音频 m 线:  9 UDP/TLS/RTP/SAVPF 111 9 0 8 | c=IN IP4 0.0.0.0 | a=setup:active | a=mid:0 | a=ice-ufrag:iMonZIBTUPEZGFwh | a=ice-pwd:WqfBSKPsVoRWFIDhFmCMuHsTODcvpMVv | a=rtcp-mux | a=rtcp-rsize | a=rtpmap:111 opus/48000/2 | a=fmtp:111 minptime=10;useinbandfec=1 | a=rtcp-fb:111 transport-cc | a=rtpmap:9 G722/8000 | a=rtpmap:0 PCMU/8000 | a=rtpmap:8 PCMA/8000 | a=ssrc:1634530287 cname:QM-stream | a=ssrc:1634530287 msid:QM-stream QM-mic-audio/opus | a=ssrc:1634530287 mslabel:QM-stream | a=ssrc:1634530287 label:QM-mic-audio/opus | a=msid:QM-stream QM-mic-audio/opus | a=sendrecv
+[00:19:31.111] SFU candidate sdpMid="0" sdpMLineIndex=0 candidate:2300753576 1 udp 2130706431 192.168.0.7 62617 typ host
+[00:19:31.113] connectionState=connecting
+[00:19:31.132] connectionState=connected
+[00:19:31.362] 音频元素 paused=false muted=false volume=1 readyState=4 error=无 track.enabled=true srcObject=1 轨
+[00:19:31.725] 收到 SFU candidate 1 条
+[00:19:31.734] SFU 媒体起始 1789604371177 ms（webrtc-rs 0.17.1）
+[00:19:31.838] ICE/DTLS 握手完成，用时 1226 ms
+[00:19:56.866] 验证结束：协商 audio/opus/video/VP8/audio/opus/video/VP8，发送 2269 包，收到 2190 包，丢包 0
+[00:19:56.869] 延迟分段：包到达 666 ms / 解码完成 666 ms / 上屏 n/a ms
+[00:19:56.872] 端到端延迟 666 ms（FAIL >200ms）
+

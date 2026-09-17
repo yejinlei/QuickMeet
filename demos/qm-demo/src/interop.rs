@@ -25,8 +25,8 @@
 
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
 use qm_media::peer_connection::browser_node::BrowserNode;
@@ -119,6 +119,8 @@ fn push_frame_index(_i: usize, stream: &StreamConfig, n: usize) -> Vec<u8> {
 /// 单条轨道的送端节奏统计。
 #[derive(Debug, Clone)]
 struct PaceSummary {
+    /// 本轨**首帧真实写入**墙钟（unix ms，0 = 没写出过样本）。
+    first_write_unix_ms: u64,
     /// 轨道序号（0 = 视频，其后为音频）
     index: usize,
     /// codec 名称（报告里直接可读）
@@ -131,6 +133,15 @@ struct PaceSummary {
     worst_gap_ms: u64,
     /// 相邻写入 P95 间隔（ms）——比最大值更能反映常态节奏
     p95_gap_ms: u64,
+}
+
+/// 写入共享锚点：已有值就不覆盖（首帧 = 最早那次写入）。
+fn get_or_insert_ms(slot: &mut Option<u64>, st: SystemTime) {
+    if slot.is_none() {
+        if let Ok(d) = st.duration_since(SystemTime::UNIX_EPOCH) {
+            *slot = Some(d.as_millis() as u64);
+        }
+    }
 }
 
 /// 相邻间隔序列的最大值。
@@ -162,14 +173,17 @@ async fn drive_track(
     index: usize,
     pusher: Arc<BrowserNode>,
     stream: &StreamConfig,
+    first_write_ms: &Mutex<Option<u64>>,
 ) -> anyhow::Result<PaceSummary> {
     let mime = stream.capability.mime_type.clone();
-    let step = Duration::from_millis(stream.duration.as_millis().max(1));
+    let step_ms = stream.duration.as_millis().max(1) as u64;
+    let step = Duration::from_millis(step_ms);
     let budget = Duration::from_millis(250);
     let mut ticks = 0u32;
     let mut gap: Vec<u64> = Vec::new();
     let mut last: Option<Instant> = None;
     let mut next = Instant::now();
+    let mut first_write: Option<SystemTime> = None;
 
     loop {
         match pusher.report().state.as_str() {
@@ -195,6 +209,14 @@ async fn drive_track(
         }
         let data = push_frame_index(index, stream, ticks as usize);
         let wnow = Instant::now();
+        if first_write.is_none() {
+            let st = SystemTime::now();
+            first_write = Some(st);
+            // 共享锚点：只在**第一次**写入时写一次，后续轨道不覆盖。
+            if let Ok(mut g) = first_write_ms.lock() {
+                get_or_insert_ms(&mut g, st);
+            }
+        }
         if let Some(prev) = last {
             gap.push(wnow.duration_since(prev).as_millis() as u64);
         }
@@ -208,9 +230,13 @@ async fn drive_track(
     }
 
     Ok(PaceSummary {
+        first_write_unix_ms: first_write
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
         index,
         mime,
-        step_ms: step.as_millis() as u64,
+        step_ms,
         ticks,
         worst_gap_ms: worst_gap(&gap),
         p95_gap_ms: p95_gap(&gap),
@@ -222,13 +248,14 @@ fn report_pacing(summaries: Vec<PaceSummary>) {
     for s in summaries {
         say(format!(
             "[interop] 送端节奏 #{}（{}）：目标帧间隔 {step} ms，写出 {ticks} 个样本，\
-             相邻写入最大间隔 {worst} ms / P95 {p95} ms",
+             相邻写入最大间隔 {worst} ms / P95 {p95} ms，首帧写入墙钟 {fw} ms",
             s.index,
             s.mime,
             step = s.step_ms,
             ticks = s.ticks,
             worst = s.worst_gap_ms,
             p95 = s.p95_gap_ms,
+            fw = s.first_write_unix_ms,
         ));
     }
 }
@@ -327,31 +354,51 @@ pub async fn run_interop_session(
     let streams_for_push = streams_arc.clone();
     let gw_push = gateway.clone();
     let sid_push = sid.clone();
+    // 锚点共享：首帧真正写入 RTP 的那一帧，由各轨回写。
+    // 不能再用「spawn 后固定睡 1s」当锚点——那会在 media 已经开始流之后
+    // 才发布时间戳，浏览器拿它当基准就会得到**负数或几百毫秒的假延迟**。
+    let first_write_ms: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
     let pacing: Vec<_> = (0..streams_for_push.len())
         .map(|i| {
             let p = pusher.clone();
             let s = streams_for_push[i].clone();
-            tokio::spawn(async move { drive_track(i, p, &s).await })
+            let fw = first_write_ms.clone();
+            tokio::spawn(async move { drive_track(i, p, &s, &fw).await })
         })
         .collect();
+    let first_write_watch = first_write_ms.clone();
     tokio::spawn(async move {
-        // 让握手先建轨道；分片睡眠避免独占协作运行时线程。
-        for _ in 0..10 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+        // 等各轨道至少写出一帧，再发布真实锚点。
+        let deadline_anchor = Instant::now() + Duration::from_secs(30);
+        let mut anchor: Option<u64> = None;
+        while Instant::now() < deadline_anchor && anchor.is_none() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let guard = match first_write_watch.lock() {
+                Ok(g) => g,
+                Err(_) => continue,
+            };
+            if let Some(ms) = *guard {
+                anchor = Some(ms);
+            }
         }
-        let media_start = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
+        // 发布：媒体起始墙钟就是**首帧真正写入**那一下，不含握手排队。
+        let ms = anchor.unwrap_or_else(|| {
+            SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0)
+        });
         gw_push.set_meta(
             &sid_push,
             serde_json::json!({
-                "media_start_unix_ms": media_start.as_millis() as u64,
+                "media_start_unix_ms": ms,
                 "webrtc_rs_version": pusher.report().webrtc_rs_version,
+                "anchor_semantics": "首帧真正写入 RTP 的墙钟（不含握手排队）",
             }),
         );
         say(format!(
-            "[interop] 媒体起始墙钟 {} ms（已通过 /session/{sid_push}/meta 发布）",
-            media_start.as_millis()
+            "[interop] 媒体起始墙钟 {} ms（首帧真实写入；已通过 /session/{sid_push}/meta 发布）",
+            ms
         ));
         // 等所有轨道写完（或 writer 断开），汇总送端节奏。
         // 节奏指标用来区分「SFU 停过」和「浏览器 jitter buffer 缓冲过」：
@@ -359,8 +406,9 @@ pub async fn run_interop_session(
         let mut summaries: Vec<PaceSummary> = Vec::new();
         for t in pacing {
             match t.await {
-                Ok(s) => summaries.push(s),
-                Err(e) => tracing::warn!(err = %e, "送端节奏 task 异常退出"),
+                Ok(Ok(s)) => summaries.push(s),
+                Ok(Err(e)) => tracing::warn!(err = %e, "某条轨道写入中断"),
+                Err(e) => tracing::warn!(err = %e, "送端 task 异常退出"),
             }
         }
         summaries.sort_by_key(|s| s.index);
