@@ -24,6 +24,7 @@ pub struct AppConfig {
     pub cluster: ClusterConfig,
     pub auth: AuthConfig,
     pub room: RoomConfig,
+    pub ice: IceSettings,
 }
 
 impl Default for AppConfig {
@@ -37,8 +38,25 @@ impl Default for AppConfig {
             cluster: ClusterConfig::default(),
             auth: AuthConfig::default(),
             room: RoomConfig::default(),
+            ice: IceSettings::default(),
         }
     }
+}
+
+/// ICE / STUN / TURN 服务器配置（对接 QuickRelay 等内网穿透服务）。
+#[derive(Debug, Clone, Default, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct IceSettings {
+    /// STUN 服务器 URL 列表，如 `["stun:192.168.0.10:3478"]`。
+    pub stun_urls: Vec<String>,
+    /// TURN 服务器 URL 列表，如 `["turn:192.168.0.10:3478?transport=udp"]`。
+    pub turn_urls: Vec<String>,
+    /// TURN 用户名（静态或 Ephemeral `timestamp:user`）。
+    pub turn_username: String,
+    /// TURN 密码 / HMAC 凭证。
+    pub turn_credential: String,
+    /// 是否强制仅使用 TURN 中继候选（`iceTransportPolicy: "relay"`）。
+    pub force_relay: bool,
 }
 
 /// 会议房间配置（QM-005：房间生命周期与权限管控）。

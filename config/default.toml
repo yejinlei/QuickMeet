@@ -116,3 +116,11 @@ appt_auto_create_lead_secs = 60
 notify_in_app = true
 notify_desktop = true
 notify_mobile = true
+
+[ice]
+# 内网 STUN/TURN 穿透配置（对接 QuickRelay）
+stun_urls = []
+turn_urls = []
+turn_username = ""
+turn_credential = ""
+force_relay = false

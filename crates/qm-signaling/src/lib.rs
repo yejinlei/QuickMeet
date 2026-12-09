@@ -29,6 +29,7 @@
 //! 不触碰它们，因此单测可以完全离线断言路由逻辑。
 
 pub mod auth;
+pub mod ice_dispatch;
 pub mod ice_gateway;
 pub mod rooms;
 pub mod ws;

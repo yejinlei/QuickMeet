@@ -50,7 +50,9 @@ use webrtc::data_channel::data_channel_state::RTCDataChannelState;
 use webrtc::ice_transport::ice_candidate::RTCIceCandidateInit;
 use webrtc::ice_transport::ice_gathering_state::RTCIceGatheringState;
 use webrtc::media::Sample;
+use webrtc::ice_transport::ice_server::RTCIceServer;
 use webrtc::peer_connection::configuration::RTCConfiguration;
+use webrtc::peer_connection::policy::ice_transport_policy::RTCIceTransportPolicy;
 use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
 use webrtc::peer_connection::RTCPeerConnection;
 use webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecCapability;
@@ -467,10 +469,33 @@ pub fn rtc_configuration() -> RTCConfiguration {
     }
 }
 
+/// 带 STUN/TURN（如 QuickRelay）的 PeerConnection 配置。
+pub fn rtc_configuration_with_ice(
+    ice_servers: Vec<RTCIceServer>,
+    force_relay: bool,
+) -> RTCConfiguration {
+    RTCConfiguration {
+        ice_servers,
+        ice_transport_policy: if force_relay {
+            RTCIceTransportPolicy::Relay
+        } else {
+            RTCIceTransportPolicy::All
+        },
+        ..Default::default()
+    }
+}
+
 /// 新建一对 PeerConnection（各自注册默认 codec），挂上轨道与回调。
 pub async fn new_pair(streams: &[StreamConfig]) -> Result<Pair> {
+    new_pair_with_config(streams, rtc_configuration()).await
+}
+
+/// 使用自定义 `RTCConfiguration`（如接入 QuickRelay STUN/TURN）新建一对 PeerConnection。
+pub async fn new_pair_with_config(
+    streams: &[StreamConfig],
+    cfg: RTCConfiguration,
+) -> Result<Pair> {
     let api = default_api();
-    let cfg = rtc_configuration();
 
     let pc1 = Arc::new(api.new_peer_connection(cfg.clone()).await.map_err(map)?);
     let pc2 = Arc::new(api.new_peer_connection(cfg).await.map_err(map)?);
