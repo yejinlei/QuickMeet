@@ -35,6 +35,7 @@
 //! * 数据本地化：本 crate 不持久化任何媒体载荷，只同步房间状态。
 
 pub mod bus;
+pub mod cascade;
 pub mod cluster;
 pub mod server;
 pub mod state;

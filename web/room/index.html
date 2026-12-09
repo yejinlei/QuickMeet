@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QuickMeet 视频会议室</title>
+<style>
+  :root { --bg:#070d1a; --card:#111c30; --text:#f1f5f9; --muted:#94a3b8; --accent:#34d399; --border:#1e293b; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,sans-serif; }
+  body { background:var(--bg); color:var(--text); height:100vh; display:flex; flex-direction:column; }
+  header { display:flex; justify-content:space-between; align-items:center; padding:12px 20px; border-bottom:1px solid var(--border); background:var(--card); }
+  .pill { padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; background:rgba(52,211,153,.15); color:var(--accent); }
+  .stage { flex:1; display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:14px; padding:16px; }
+  .tile { background:#020617; border:1px solid var(--border); border-radius:12px; position:relative; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+  video { width:100%; height:100%; object-fit:cover; }
+  .label { position:absolute; bottom:10px; left:12px; background:rgba(0,0,0,.6); padding:4px 10px; border-radius:6px; font-size:12px; }
+  footer { display:flex; justify-content:center; gap:10px; flex-wrap:wrap; padding:14px; border-top:1px solid var(--border); background:var(--card); }
+  input, select { background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:7px 10px; font-size:13px; }
+  button { background:var(--accent); color:#04201a; border:none; border-radius:6px; padding:8px 16px; font-weight:700; cursor:pointer; }
+</style>
+</head>
+<body>
+<header>
+  <div><strong>QuickMeet</strong> <span class="pill">E2EE Ready · Simulcast · QuickRelay TURN</span></div>
+  <div id="iceStatus" class="pill">ICE: idle</div>
+</header>
+<div class="stage">
+  <div class="tile"><video id="localVideo" autoplay muted playsinline></video><div class="label">本地画面</div></div>
+  <div class="tile"><video id="remoteVideo" autoplay playsinline></video><div class="label">远端画面</div></div>
+</div>
+<footer>
+  <input id="roomId" value="demo-room" placeholder="房间号" style="width:120px">
+  <input id="stunUrl" value="stun:127.0.0.1:3478" placeholder="QuickRelay STUN/TURN" style="width:200px">
+  <select id="layer">
+    <option value="f">1080p (High)</option>
+    <option value="h">720p (Mid)</option>
+    <option value="q">360p (Low)</option>
+  </select>
+  <button id="btnJoin">加入会议</button>
+  <button id="btnShare">屏幕共享</button>
+  <button id="btnLeave" style="background:#ef4444;color:#fff">离开</button>
+</footer>
+<script type="module">
+  import { QuickMeetClient } from '../sdk/quickmeet-sdk.js';
+  let client = null;
+  document.getElementById('btnJoin').onclick = async () => {
+    const stun = document.getElementById('stunUrl').value.trim();
+    client = new QuickMeetClient({
+      signalingUrl: 'ws://127.0.0.1:8081/ws',
+      roomId: document.getElementById('roomId').value.trim(),
+      userId: 'user-' + Math.floor(Math.random() * 1000),
+      iceServers: stun ? [{ urls: [stun] }] : [],
+      onTrack: (ev) => { document.getElementById('remoteVideo').srcObject = ev.streams[0]; },
+      onState: (st) => { document.getElementById('iceStatus').textContent = 'ICE: ' + st; },
+    });
+    const pc = client.createPeerConnection();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      document.getElementById('localVideo').srcObject = stream;
+      stream.getTracks().forEach(t => pc.addTrack(t, stream));
+    } catch (e) { document.getElementById('iceStatus').textContent = 'ICE: ready (no cam)'; }
+  };
+  document.getElementById('layer').onchange = (e) => client && client.setPreferredSimulcastLayer(e.target.value);
+  document.getElementById('btnShare').onclick = async () => {
+    const s = await navigator.mediaDevices.getDisplayMedia({ video: true });
+    document.getElementById('localVideo').srcObject = s;
+  };
+  document.getElementById('btnLeave').onclick = () => { if (client) client.close(); document.getElementById('iceStatus').textContent = 'ICE: closed'; };
+</script>
+</body>
+</html>
