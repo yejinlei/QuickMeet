@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QuickMeet 在线测试 Demo</title>
+<style>
+  :root { --bg:#070d1a; --card:#162033; --text:#f1f5f9; --muted:#94a3b8; --accent:#34d399; --border:#1e293b; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:24px; max-width:1020px; margin:0 auto; line-height:1.6; }
+  nav { display:flex; justify-content:space-between; align-items:center; padding-bottom:16px; margin-bottom:24px; border-bottom:1px solid var(--border); }
+  nav a { color:var(--muted); text-decoration:none; margin-left:18px; font-size:14px; }
+  nav a:hover, nav a.active { color:var(--accent); font-weight:600; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:16px; margin-bottom:18px; }
+  .tile { background:#020617; border:1px solid var(--border); border-radius:12px; height:240px; position:relative; overflow:hidden; display:flex; align-items:center; justify-content:center; }
+  video { width:100%; height:100%; object-fit:cover; }
+  .lbl { position:absolute; bottom:8px; left:10px; background:rgba(0,0,0,.65); padding:3px 9px; border-radius:6px; font-size:12px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:18px; margin-bottom:16px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
+  input, select { background:#070d1a; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px 10px; font-size:13px; }
+  button { background:var(--accent); color:#04201a; border:none; border-radius:6px; padding:8px 16px; font-weight:700; cursor:pointer; font-size:13px; }
+  pre { background:#020617; border:1px solid var(--border); border-radius:8px; padding:12px; font-size:12px; color:#cbd5e1; max-height:200px; overflow:auto; }
+</style>
+</head>
+<body>
+<nav>
+  <a href="index.html" style="margin-left:0;font-weight:800;color:#34d399;font-size:18px;">QuickMeet</a>
+  <div>
+    <a href="index.html">主页</a>
+    <a class="active" href="demo.html">测试 Demo</a>
+    <a href="user-manual.html">用户手册</a>
+    <a href="architecture-manual.html">架构手册</a>
+  </div>
+</nav>
+
+<h1 style="font-size:26px;margin-bottom:6px;">QuickMeet WebRTC 实时会议与 QuickRelay 联调 Demo</h1>
+<p style="color:var(--muted);margin-bottom:18px;">在浏览器中直接建立双端 WebRTC 音视频回环（可对接本机 QuickRelay STUN/TURN），实时查看 ICE 状态、帧率与码率统计。</p>
+
+<div class="grid">
+  <div class="tile"><video id="localV" autoplay muted playsinline></video><div class="lbl">发送端 (Local / Canvas 测试流)</div></div>
+  <div class="tile"><video id="remoteV" autoplay playsinline></video><div class="lbl">接收端 (Remote WebRTC)</div></div>
+</div>
+
+<div class="card">
+  <div class="row">
+    <input id="iceUrl" value="stun:127.0.0.1:3478" style="flex:1;min-width:220px" placeholder="QuickRelay STUN/TURN URL">
+    <select id="layer">
+      <option value="f">Simulcast: 1080p (High)</option>
+      <option value="h">Simulcast: 720p (Mid)</option>
+      <option value="q">Simulcast: 360p (Low)</option>
+    </select>
+    <button onclick="startDemo()">启动 WebRTC 联调</button>
+    <button onclick="stopDemo()" style="background:#ef4444;color:#fff">停止</button>
+  </div>
+  <pre id="statsOut">点击「启动 WebRTC 联调」自动生成合成视频流（无摄像头也可运行）并建立真实 WebRTC 连接...</pre>
+</div>
+
+<script>
+let pc1 = null, pc2 = null, timer = null, anim = null;
+function makeSyntheticStream() {
+  const c = document.createElement('canvas'); c.width = 640; c.height = 360;
+  const ctx = c.getContext('2d'); let frame = 0;
+  function draw() {
+    frame++;
+    ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, 640, 360);
+    ctx.fillStyle = '#34d399'; ctx.font = 'bold 28px monospace';
+    ctx.fillText('QuickMeet + QuickRelay Live', 90, 140);
+    ctx.fillStyle = '#38bdf8'; ctx.font = '20px monospace';
+    ctx.fillText('Frame #' + frame + ' · ' + new Date().toLocaleTimeString(), 140, 195);
+    ctx.beginPath(); ctx.arc(320 + Math.sin(frame / 15) * 180, 260, 20, 0, Math.PI * 2); ctx.fill();
+    anim = requestAnimationFrame(draw);
+  }
+  draw();
+  return c.captureStream(30);
+}
+async function startDemo() {
+  stopDemo();
+  const out = document.getElementById('statsOut');
+  const url = document.getElementById('iceUrl').value.trim();
+  const cfg = { iceServers: url ? [{ urls: [url] }] : [] };
+  const stream = makeSyntheticStream();
+  document.getElementById('localV').srcObject = stream;
+
+  pc1 = new RTCPeerConnection(cfg);
+  pc2 = new RTCPeerConnection(cfg);
+  pc1.onicecandidate = e => e.candidate && pc2.addIceCandidate(e.candidate);
+  pc2.onicecandidate = e => e.candidate && pc1.addIceCandidate(e.candidate);
+  pc2.ontrack = e => { document.getElementById('remoteV').srcObject = e.streams[0]; };
+  stream.getTracks().forEach(t => pc1.addTrack(t, stream));
+
+  const offer = await pc1.createOffer();
+  await pc1.setLocalDescription(offer);
+  await pc2.setRemoteDescription(offer);
+  const answer = await pc2.createAnswer();
+  await pc2.setLocalDescription(answer);
+  await pc1.setRemoteDescription(answer);
+
+  timer = setInterval(async () => {
+    if (!pc2) return;
+    const stats = await pc2.getStats();
+    let lines = ['ICE State: ' + pc2.iceConnectionState + ' | QuickRelay: ' + (url || 'host-only')];
+    stats.forEach(s => {
+      if (s.type === 'inbound-rtp' && s.kind === 'video') {
+        lines.push(`Video Inbound: framesDecoded=${s.framesDecoded || 0}, packetsReceived=${s.packetsReceived || 0}, packetsLost=${s.packetsLost || 0}, bytes=${s.bytesReceived || 0}`);
+      }
+    });
+    out.textContent = lines.join('\n');
+  }, 1000);
+}
+function stopDemo() {
+  if (timer) clearInterval(timer);
+  if (anim) cancelAnimationFrame(anim);
+  if (pc1) pc1.close();
+  if (pc2) pc2.close();
+  pc1 = pc2 = timer = anim = null;
+}
+</script>
+</body>
+</html>
