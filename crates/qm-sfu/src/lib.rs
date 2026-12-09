@@ -10,7 +10,9 @@
 //! * [`crate::capacity`] - capacity benchmark (200+ streams, latency, CPU/mem)
 
 pub mod capacity;
+pub mod e2ee;
 pub mod forwarding;
+pub mod simulcast;
 pub mod hwaccel;
 pub mod ice;
 pub mod recovery;
