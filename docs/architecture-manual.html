@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QuickMeet 架构手册</title>
+<style>
+  :root { --bg:#070d1a; --surface:#0f172a; --card:#162033; --text:#e2e8f0; --muted:#94a3b8; --accent:#34d399; --border:#1e293b; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  body { background:var(--bg); color:var(--text); line-height:1.75; }
+  nav { display:flex; justify-content:space-between; align-items:center; max-width:960px; margin:0 auto; padding:20px 24px; border-bottom:1px solid var(--border); }
+  nav a { color:var(--muted); text-decoration:none; margin-left:20px; font-size:14px; }
+  nav a:hover, nav a.active { color:var(--accent); font-weight:600; }
+  main { max-width:960px; margin:0 auto; padding:40px 24px 80px; }
+  h1 { font-size:34px; margin-bottom:10px; }
+  .lead { color:var(--muted); margin-bottom:32px; }
+  h2 { font-size:22px; color:var(--accent); margin:36px 0 14px; padding-bottom:6px; border-bottom:1px solid var(--border); }
+  p, li { color:#cbd5e1; margin-bottom:10px; }
+  ul { padding-left:22px; }
+  pre { background:#020617; border:1px solid var(--border); border-radius:10px; padding:16px; overflow:auto; margin:12px 0 20px; font-size:13px; color:#34d399; }
+  code { background:#1e293b; padding:2px 6px; border-radius:4px; font-size:13px; color:#e2e8f0; }
+  pre code { background:none; padding:0; color:#e2e8f0; }
+  table { width:100%; border-collapse:collapse; margin:14px 0 22px; font-size:14px; }
+  th, td { border:1px solid var(--border); padding:10px 12px; text-align:left; }
+  th { background:var(--card); color:var(--accent); }
+</style>
+</head>
+<body>
+<nav>
+  <a href="index.html" style="margin-left:0;font-weight:800;color:#34d399;font-size:18px;">QuickMeet</a>
+  <div>
+    <a href="index.html">主页</a>
+    <a href="user-manual.html">用户手册</a>
+    <a class="active" href="architecture-manual.html">架构手册</a>
+  </div>
+</nav>
+<main>
+  <h1>QuickMeet 架构手册</h1>
+  <p class="lead">6-Crate 模块设计、SFU 转发引擎、NATS 分布式集群与 QuickRelay 多实例协同架构。</p>
+
+  <h2>1. 系统总体架构</h2>
+  <pre><code>WebRTC 客户端 ──(WSS/JWT)──► qm-signaling (房间/权限 + ice_dispatch)
+       │                            │ 1. 选出最低负载 QuickRelay 实例
+       │                            │ 2. 签发 Ephemeral TURN 凭证
+       │                            ▼
+       │                     core NATS (房间状态同步 / 心跳 / 故障迁移)
+       │                            │
+       └──(RTP/DTLS 经 QuickRelay)──► qm-sfu 媒体节点群 (VP8 / H.264 / Opus)</code></pre>
+
+  <h2>2. 6-Crate 工作区划分</h2>
+  <table>
+    <thead><tr><th>Crate</th><th>核心职责</th></tr></thead>
+    <tbody>
+      <tr><td><code>qm-common</code></td><td>统一错误模型、<code>figment</code> 多层配置（含 <code>[ice]</code>）、日志、CIDR 内网合规校验</td></tr>
+      <tr><td><code>qm-media</code></td><td>RTP/帧模型、VP8/H.264/Opus 封装、<code>webrtc-rs</code> <code>PeerConnection</code>（支持 STUN/TURN 注入）</td></tr>
+      <tr><td><code>qm-signaling</code></td><td>WebSocket/HTTP 信令、JWT、TLS 1.3、房间权限与等候室、<code>ice_dispatch</code> QuickRelay 选路</td></tr>
+      <tr><td><code>qm-sfu</code></td><td>媒体路由、选择性转发、NACK/FEC 弱网恢复、200+ 流容量基准</td></tr>
+      <tr><td><code>qm-cluster</code></td><td>core NATS 房间状态同步、最低负载调度、心跳健康检查与 10s 故障迁移</td></tr>
+      <tr><td><code>demos/qm-demo</code></td><td>统一可执行入口（编解码验证 / 信令服务 / 集群节点 / 浏览器互通）</td></tr>
+    </tbody>
+  </table>
+
+  <h2>3. 与 QuickRelay 多实例协同调度</h2>
+  <ul>
+    <li><strong>最低负载选路（<code>ice_dispatch::select_best_nodes</code>）</strong>：自动过滤 <code>/readyz</code> 为 503（Draining）或满载的 QuickRelay 实例，按 <code>active_allocations / max_allocations</code> 挑选最优节点。</li>
+    <li><strong>临时凭证签发（<code>ice_dispatch::issue_ephemeral_turn_cred</code>）</strong>：使用共享 <code>static-auth-secret</code> 动态生成 <code>&lt;expiry&gt;:&lt;user&gt;</code> + <code>base64(HMAC-SHA1)</code> 凭证，客户端直连 QuickRelay，无需经过单点 L4 代理。</li>
+  </ul>
+</main>
+</body>
+</html>

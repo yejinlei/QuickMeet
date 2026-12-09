@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QuickMeet 用户手册</title>
+<style>
+  :root { --bg:#070d1a; --surface:#0f172a; --card:#162033; --text:#e2e8f0; --muted:#94a3b8; --accent:#34d399; --border:#1e293b; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  body { background:var(--bg); color:var(--text); line-height:1.75; }
+  nav { display:flex; justify-content:space-between; align-items:center; max-width:960px; margin:0 auto; padding:20px 24px; border-bottom:1px solid var(--border); }
+  nav a { color:var(--muted); text-decoration:none; margin-left:20px; font-size:14px; }
+  nav a:hover, nav a.active { color:var(--accent); font-weight:600; }
+  main { max-width:960px; margin:0 auto; padding:40px 24px 80px; }
+  h1 { font-size:34px; margin-bottom:10px; }
+  .lead { color:var(--muted); margin-bottom:32px; }
+  h2 { font-size:22px; color:var(--accent); margin:36px 0 14px; padding-bottom:6px; border-bottom:1px solid var(--border); }
+  p, li { color:#cbd5e1; margin-bottom:10px; }
+  ul { padding-left:22px; }
+  pre { background:#020617; border:1px solid var(--border); border-radius:10px; padding:16px; overflow:auto; margin:12px 0 20px; font-size:13px; color:#e2e8f0; }
+  code { background:#1e293b; padding:2px 6px; border-radius:4px; font-size:13px; }
+  pre code { background:none; padding:0; }
+  table { width:100%; border-collapse:collapse; margin:14px 0 22px; font-size:14px; }
+  th, td { border:1px solid var(--border); padding:10px 12px; text-align:left; }
+  th { background:var(--card); color:var(--accent); }
+</style>
+</head>
+<body>
+<nav>
+  <a href="index.html" style="margin-left:0;font-weight:800;color:#34d399;font-size:18px;">QuickMeet</a>
+  <div>
+    <a href="index.html">主页</a>
+    <a class="active" href="user-manual.html">用户手册</a>
+    <a href="architecture-manual.html">架构手册</a>
+  </div>
+</nav>
+<main>
+  <h1>QuickMeet 用户手册</h1>
+  <p class="lead">私有化构建、信令与集群部署、QuickRelay STUN/TURN 联调与回归测试指南。</p>
+
+  <h2>1. 快速开始</h2>
+  <pre><code># 1. 编译 Release（零外部 C 工具链依赖）
+cargo build --release
+
+# 2. 启动信令服务
+QM_NETWORK_BIND_HOST=127.0.0.1 ./target/release/qm-demo --signal --bind 127.0.0.1
+
+# 3. 启动 NATS 集群模式
+./target/release/qm-demo --cluster
+
+# 4. 运行全量回归测试
+cargo test --workspace</code></pre>
+
+  <h2>2. 对接 QuickRelay STUN/TURN 配置（config/default.toml）</h2>
+  <pre><code>[ice]
+stun_urls = ["stun:192.168.0.10:3478"]
+turn_urls = ["turn:192.168.0.10:3478?transport=udp"]
+turn_username = "alice"
+turn_credential = "pass123"
+force_relay = false</code></pre>
+
+  <h2>3. 3 节点 NATS 集群 Docker Compose 部署</h2>
+  <pre><code># 兼容 docker-compose 1.29.2（内置 1 NATS + 3 媒体节点 + 1 信令）
+docker-compose up -d --build
+docker-compose ps</code></pre>
+
+  <h2>4. 与 QuickRelay 端到端联调验证</h2>
+  <pre><code># 启动 QuickRelay 后运行 QuickMeet webrtc-rs 联调测试
+QM_TEST_STUN_URL=stun:127.0.0.1:13478 \
+  cargo test -p qm-media --features webrtc --test quickrelay_interop -- --nocapture</code></pre>
+</main>
+</body>
+</html>

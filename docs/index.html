@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QuickMeet — 私有化极速 Rust WebRTC 视频会议系统</title>
+<style>
+  :root { --bg:#070d1a; --surface:#0f172a; --card:#162033; --text:#f1f5f9; --muted:#94a3b8; --accent:#34d399; --accent2:#38bdf8; --border:#1e293b; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  body { background:radial-gradient(circle at 80% 0%, #06342a 0%, var(--bg) 55%); color:var(--text); line-height:1.65; min-height:100vh; }
+  nav { display:flex; justify-content:space-between; align-items:center; max-width:1120px; margin:0 auto; padding:22px 24px; border-bottom:1px solid var(--border); }
+  .logo { font-size:20px; font-weight:800; background:linear-gradient(90deg,var(--accent),var(--accent2)); -webkit-background-clip:text; -webkit-text-fill-color:transparent; text-decoration:none; }
+  .nav-links a { color:var(--muted); text-decoration:none; margin-left:24px; font-size:14px; font-weight:500; transition:color .2s; }
+  .nav-links a:hover { color:var(--accent); }
+  .hero { max-width:1120px; margin:0 auto; padding:72px 24px 48px; text-align:center; }
+  .pill { display:inline-block; padding:5px 14px; border-radius:999px; background:rgba(52,211,153,.12); border:1px solid rgba(52,211,153,.3); color:var(--accent); font-size:13px; font-weight:600; margin-bottom:18px; }
+  h1 { font-size:clamp(34px,5vw,54px); font-weight:800; letter-spacing:-.02em; margin-bottom:16px; }
+  .subtitle { max-width:740px; margin:0 auto 32px; color:var(--muted); font-size:17px; }
+  .cta { display:flex; gap:14px; justify-content:center; flex-wrap:wrap; }
+  .btn { padding:12px 26px; border-radius:10px; font-weight:700; text-decoration:none; font-size:15px; transition:transform .15s; }
+  .btn-primary { background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#04201a; box-shadow:0 8px 24px rgba(52,211,153,.25); }
+  .btn-secondary { background:var(--card); color:var(--text); border:1px solid var(--border); }
+  .btn:hover { transform:translateY(-2px); }
+  .metrics { max-width:1120px; margin:0 auto 48px; padding:0 24px; display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:16px; }
+  .metric { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:20px; text-align:center; }
+  .metric .num { font-size:28px; font-weight:800; color:var(--accent); }
+  .metric .lbl { font-size:13px; color:var(--muted); margin-top:4px; }
+  .section { max-width:1120px; margin:0 auto 56px; padding:0 24px; }
+  .section h2 { font-size:24px; margin-bottom:20px; }
+  .manuals { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:20px; }
+  .manual-card { background:linear-gradient(180deg,var(--card),var(--surface)); border:1px solid var(--border); border-radius:16px; padding:28px; text-decoration:none; color:var(--text); display:block; transition:border-color .2s,transform .2s; }
+  .manual-card:hover { border-color:var(--accent); transform:translateY(-3px); }
+  .manual-card .tag { font-size:12px; font-weight:700; color:var(--accent); text-transform:uppercase; letter-spacing:.06em; }
+  .manual-card h3 { font-size:22px; margin:8px 0 10px; }
+  .manual-card p { color:var(--muted); font-size:14px; margin-bottom:16px; }
+  .manual-card .go { color:var(--accent); font-weight:600; font-size:14px; }
+  .features { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; }
+  .feat { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:20px; }
+  .feat h4 { font-size:16px; margin-bottom:6px; color:var(--text); }
+  .feat p { font-size:13px; color:var(--muted); }
+  footer { text-align:center; padding:28px 24px; border-top:1px solid var(--border); color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<nav>
+  <a class="logo" href="index.html">QuickMeet</a>
+  <div class="nav-links">
+    <a href="user-manual.html">用户手册</a>
+    <a href="architecture-manual.html">架构手册</a>
+    <a href="https://github.com/yejinlei/QuickMeet" target="_blank">GitHub</a>
+  </div>
+</nav>
+
+<section class="hero">
+  <span class="pill">Rust 1.75+ · webrtc-rs SFU · NATS 分布式集群 · 对接 QuickRelay</span>
+  <h1>私有化极速 WebRTC 视频会议系统</h1>
+  <p class="subtitle">纯 Rust 构建的私有化音视频会议底座：内置 SFU 选择性转发、NACK/FEC 弱网恢复、房间权限与等候室、NATS 多节点集群调度，并与 QuickRelay 深度联动实现多实例 STUN/TURN 穿透。</p>
+  <div class="cta">
+    <a class="btn btn-primary" href="user-manual.html">阅读用户手册 →</a>
+    <a class="btn btn-secondary" href="architecture-manual.html">阅读架构手册</a>
+  </div>
+</section>
+
+<section class="metrics">
+  <div class="metric"><div class="num">2–9 ms</div><div class="lbl">Chrome VP8/H.264 端到端媒体延迟</div></div>
+  <div class="metric"><div class="num">200+ 流</div><div class="lbl">单 SFU 节点媒体转发容量基准</div></div>
+  <div class="metric"><div class="num">251+</div><div class="lbl">全量自动化回归测试通过</div></div>
+  <div class="metric"><div class="num">0.44 s</div><div class="lbl">对接 QuickRelay STUN 建连实测</div></div>
+</section>
+
+<section class="section">
+  <h2>核心文档</h2>
+  <div class="manuals">
+    <a class="manual-card" href="user-manual.html">
+      <div class="tag">User Manual</div>
+      <h3>用户手册</h3>
+      <p>涵盖快速构建、信令与集群模式启动、<code>config/default.toml</code> 与 <code>[ice]</code> 对接 QuickRelay 配置、浏览器互通验证及 3 节点 NATS 集群 Docker Compose 部署。</p>
+      <span class="go">进入用户手册 →</span>
+    </a>
+    <a class="manual-card" href="architecture-manual.html">
+      <div class="tag">Architecture Manual</div>
+      <h3>架构手册</h3>
+      <p>详解 6-Crate 模块划分、SFU 媒体路由与 NACK/FEC 机制、NATS 房间状态同步与故障迁移，以及 <code>qm-signaling</code> 动态签发 QuickRelay Ephemeral 凭证的负载均衡架构。</p>
+      <span class="go">进入架构手册 →</span>
+    </a>
+  </div>
+</section>
+
+<section class="section">
+  <h2>核心能力</h2>
+  <div class="features">
+    <div class="feat"><h4>真实浏览器互通</h4><p>通过 Chrome VP8 / H.264 / Opus 端到端收发验证，0 丢包、低抖动。</p></div>
+    <div class="feat"><h4>房间与权限管控</h4><p>支持会议密码、人数上限、等候室审批、主持人权限与空房 5 分钟自动回收。</p></div>
+    <div class="feat"><h4>NATS 分布式集群</h4><p>多媒体节点 + 旁听分发节点水平扩展，心跳判死 10s 内自动故障迁移。</p></div>
+    <div class="feat"><h4>QuickRelay 穿透联动</h4><p>支持 <code>[ice]</code> 配置与最低负载 QuickRelay 实例选路，动态签发 Ephemeral TURN 凭证。</p></div>
+  </div>
+</section>
+
+<footer>QuickMeet · MIT License · Private High-Performance WebRTC Conferencing</footer>
+</body>
+</html>
