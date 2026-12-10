@@ -23,6 +23,11 @@
   table { width:100%; border-collapse:collapse; margin:14px 0 22px; font-size:14px; }
   th, td { border:1px solid var(--border); padding:10px 12px; text-align:left; }
   th { background:var(--card); color:var(--accent); }
+  .scenarios { display:grid; grid-template-columns:1fr; gap:16px; margin-top:16px; }
+  .sc-card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:18px 20px; }
+  .sc-card h3 { margin:0 0 8px; color:var(--accent); font-size:17px; }
+  .sc-card p { margin-bottom:8px; font-size:14px; }
+  .sc-card pre { margin:8px 0 0; }
 </style>
 </head>
 <body>
@@ -30,6 +35,8 @@
   <a href="index.html" style="margin-left:0;font-weight:800;color:#34d399;font-size:18px;">QuickMeet</a>
   <div>
     <a href="index.html">主页</a>
+    <a href="demo.html">测试 Demo</a>
+    <a href="clients.html">客户端指南</a>
     <a class="active" href="user-manual.html">用户手册</a>
     <a href="architecture-manual.html">架构手册</a>
   </div>
@@ -76,6 +83,45 @@ QM_TEST_STUN_URL=stun:127.0.0.1:13478 \
     <li><strong>跨平台移动端（iOS/Android）</strong>：<code>clients/mobile-flutter/</code>（Flutter + <code>flutter_webrtc</code>）。</li>
     <li><strong>原生移动端 SDK</strong>：Android Kotlin（<code>clients/android-kotlin/QuickMeetAndroidClient.kt</code>）与 iOS Swift（<code>clients/ios-swift/QuickMeetIOSClient.swift</code>）。</li>
   </ul>
+
+  <h2>6. 典型应用场景与最佳实践</h2>
+  <div class="scenarios">
+    <div class="sc-card">
+      <h3>场景一：高保密政企私有化会议（E2EE 端到端加密 + 数据不出域）</h3>
+      <p><strong>业务诉求</strong>：涉密研发或高管会商要求音视频、录制与信令 100% 留在内网（<code>192.168.0.0/24</code>），即使是 SFU 服务端管理员也无法窃听会议内容。</p>
+      <p><strong>使用方式</strong>：启用 <code>RoomMediaPipeline::new(room_id, true)</code> 开启 E2EE 密文透传（参会者离会自动触发 <code>ratchet_e2ee_key()</code> 棘轮换钥），配合房间密码、等候室主持人审批与 <code>MeetingAuditStore</code> 全程留痕审计。</p>
+    </div>
+
+    <div class="sc-card">
+      <h3>场景二：多模态大模型会议副驾驶（本地 AI 纪要 + 屏幕共享视觉问答）</h3>
+      <p><strong>业务诉求</strong>：自动生成中文结构化会议纪要与待办事项，并支持参会者针对正在共享的 PPT、代码或报表截图实时向大模型提问，且严禁调用公网 API。</p>
+      <p><strong>使用方式</strong>：在 <code>config/default.toml</code> 将 <code>ai.base_url</code> 指向内网部署的硅基流动 / vLLM 服务（如 <code>http://127.0.0.1:3000/v1</code>），通过 <code>qm-media::ai_vision::AiGatewayConfig</code> 调用本地 <code>Qwen2.5-VL-7B-Instruct</code>（视觉问答）与 <code>Qwen2.5-7B-Instruct</code>（会议纪要），公网地址会在启动/请求期被自动拦截。</p>
+    </div>
+
+    <div class="sc-card">
+      <h3>场景三：工业质检与安防机器视觉实时巡检（CV 检测 + DataChannel 叠加）</h3>
+      <p><strong>业务诉求</strong>：工地安全帽识别、产线缺陷检测、无人机远程巡检需要在指挥大屏毫秒级叠加识别框与红色告警，但服务端重编码视频成本过高。</p>
+      <p><strong>使用方式</strong>：现场摄像头经 QuickRelay 推流至 QuickMeet SFU，使用 <code>KeyframeSampler::new(200)</code> 按 5 FPS 旁路抽帧送入本地 YOLO/ONNX 推理引擎；检测结果通过 <code>VisionFrameResult::to_datachannel_json()</code> 走 WebRTC DataChannel 推给前端 <code>CvOverlayRenderer</code>（<code>web/sdk/cv-overlay.js</code>）实时绘制在 <code>&lt;video&gt;</code> 之上，节省 90% 算力且延迟 &lt; 100 ms。</p>
+    </div>
+
+    <div class="sc-card">
+      <h3>场景四：大型跨地域研讨会与万人级培训直播（Simulcast + NATS 集群 + 级联）</h3>
+      <p><strong>业务诉求</strong>：主讲人跨城市互动，同时有数千名只看不说的旁听员工接入，弱网参会者不能拖累整体画质。</p>
+      <p><strong>使用方式</strong>：主讲端启用 360p/720p/1080p Simulcast + Dynacast（无人订阅层级自动停推）+ GCC 带宽估计自动升降层；集群侧扩展 <code>QM_CLUSTER_NODE_ROLE=listener</code> 旁听分发节点，跨机房通过 <code>qm-cluster::cascade::CascadeRouter</code> 按最低 RTT 防环级联。</p>
+    </div>
+
+    <div class="sc-card">
+      <h3>场景五：老旧会议大屏与传统电话混合入会（实时 MCU 混流 + SIP 呼入）</h3>
+      <p><strong>业务诉求</strong>：传统硬件大屏解码能力有限只能拉取单路合成画面；无网络环境的外勤人员需用手机/座机拨号入会。</p>
+      <p><strong>使用方式</strong>：开启 <code>qm-media::mcu::McuMixer</code>（支持 <code>SideBySide</code> / <code>Grid2x2</code> / <code>Grid3x3</code> 实时低延迟合流输出单路 RTP/RTMP）；同时通过 <code>qm-signaling::sip_bridge::SipBridge</code> 绑定会议 PIN 码接入 PBX/SIP 语音网关，电话端支持按 <code>*6</code> 静音切换、<code>*9</code> 举手发言。</p>
+    </div>
+
+    <div class="sc-card">
+      <h3>场景六：端侧离线虚拟背景与互动协作教室（白板 + 投票 + 举手）</h3>
+      <p><strong>业务诉求</strong>：远程教学或客户演示时需要背景虚化/企业背景墙、多人白板批注与课堂随堂投票，同时不增加服务器负载。</p>
+      <p><strong>使用方式</strong>：浏览器直接打开 <code>web/room/index.html</code>，内置群聊、举手队列、<code>PollManager</code> 实时投票、HTML5 矢量协作白板以及双层人像抠图虚拟背景管线（<code>web/sdk/virtual-bg.js</code>，零服务端 CPU 开销，支持挂载本地离线分割模型）。</p>
+    </div>
+  </div>
 </main>
 </body>
 </html>
