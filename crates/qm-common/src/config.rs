@@ -721,8 +721,17 @@ impl AuthConfig {
 
 fn env_override_count() -> usize {
     std::env::vars()
-        .filter(|(k, _)| k.starts_with("QM_"))
+        .filter(|(k, _)| k.starts_with("QM_") && !is_runtime_only_env(k))
         .count()
+}
+
+/// 运行期专用环境变量（直接由 `qm-media::peer_connection` 或 `qm-signaling::ice_gateway`
+/// 读取，不属于 `AppConfig` TOML 字段层级，配置加载器必须放行而非报未知配置项）。
+fn is_runtime_only_env(k: &str) -> bool {
+    matches!(
+        k,
+        "QM_PUBLIC_IP" | "QM_UDP_PORT_MIN" | "QM_UDP_PORT_MAX" | "QM_WEBRTC_DEBUG"
+    )
 }
 
 /// 把 `QM_SECTION_FIELD` 形式的环境变量整理成顶层配置 map：
@@ -738,7 +747,7 @@ fn env_override_count() -> usize {
 fn env_overrides_map() -> Result<serde_json::Map<String, serde_json::Value>> {
     let mut out = serde_json::Map::new();
     for (k, v) in std::env::vars() {
-        if !k.starts_with("QM_") || k.len() <= "QM_".len() {
+        if !k.starts_with("QM_") || k.len() <= "QM_".len() || is_runtime_only_env(&k) {
             continue;
         }
         let rest = &k["QM_".len()..];
@@ -847,6 +856,14 @@ fn known_section(section: &str, field: &str) -> bool {
                     | "max_rooms_per_node"
                     | "listener_capacity"
                     | "listener_fanout"
+            )
+            | (
+                "ice",
+                "stun_urls"
+                    | "turn_urls"
+                    | "turn_username"
+                    | "turn_credential"
+                    | "force_relay"
             )
     )
 }
@@ -1126,6 +1143,17 @@ mod tests {
         // 未设置的环境变量必须保持默认值，不能被上面的键污染。
         assert_eq!(cfg.media.max_participants, 64);
         assert_eq!(cfg.storage.encrypted, false);
+
+        // 运行期专用环境变量（QM_PUBLIC_IP / QM_UDP_PORT_MIN / QM_UDP_PORT_MAX）必须被配置加载器放行，同时 QM_ICE_* 能正常覆盖 [ice]。
+        std::env::set_var("QM_PUBLIC_IP", "120.48.95.95");
+        std::env::set_var("QM_UDP_PORT_MIN", "50000");
+        std::env::set_var("QM_UDP_PORT_MAX", "50100");
+        std::env::set_var("QM_ICE_FORCE_RELAY", "true");
+        let (cfg_rt, _) = load_from(dir).expect("QM_PUBLIC_IP / QM_UDP_PORT_* 不应报未知配置项错误");
+        for k in ["QM_PUBLIC_IP", "QM_UDP_PORT_MIN", "QM_UDP_PORT_MAX", "QM_ICE_FORCE_RELAY"] {
+            std::env::remove_var(k);
+        }
+        assert!(cfg_rt.ice.force_relay);
     }
 
     #[test]

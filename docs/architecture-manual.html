@@ -3,26 +3,68 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>QuickMeet 架构手册</title>
+<title>QuickMeet 架构与实现原理手册（含全量变量与参数字典）</title>
 <style>
-  :root { --bg:#070d1a; --surface:#0f172a; --card:#162033; --text:#e2e8f0; --muted:#94a3b8; --accent:#34d399; --border:#1e293b; }
-  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
-  body { background:var(--bg); color:var(--text); line-height:1.75; }
-  nav { display:flex; justify-content:space-between; align-items:center; max-width:960px; margin:0 auto; padding:20px 24px; border-bottom:1px solid var(--border); }
-  nav a { color:var(--muted); text-decoration:none; margin-left:20px; font-size:14px; }
-  nav a:hover, nav a.active { color:var(--accent); font-weight:600; }
-  main { max-width:960px; margin:0 auto; padding:40px 24px 80px; }
-  h1 { font-size:34px; margin-bottom:10px; }
-  .lead { color:var(--muted); margin-bottom:32px; }
-  h2 { font-size:22px; color:var(--accent); margin:36px 0 14px; padding-bottom:6px; border-bottom:1px solid var(--border); }
-  p, li { color:#cbd5e1; margin-bottom:10px; }
-  ul { padding-left:22px; }
-  pre { background:#020617; border:1px solid var(--border); border-radius:10px; padding:16px; overflow:auto; margin:12px 0 20px; font-size:13px; color:#34d399; }
-  code { background:#1e293b; padding:2px 6px; border-radius:4px; font-size:13px; color:#e2e8f0; }
-  pre code { background:none; padding:0; color:#e2e8f0; }
-  table { width:100%; border-collapse:collapse; margin:14px 0 22px; font-size:14px; }
-  th, td { border:1px solid var(--border); padding:10px 12px; text-align:left; }
-  th { background:var(--card); color:var(--accent); }
+  :root {
+    --bg: #070d1a;
+    --surface: #0f172a;
+    --card: #162033;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #34d399;
+    --accent2: #38bdf8;
+    --warn: #fbbf24;
+    --border: #1e293b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  body { background: var(--bg); color: var(--text); line-height: 1.75; }
+  nav {
+    display: flex; justify-content: space-between; align-items: center;
+    max-width: 1180px; margin: 0 auto; padding: 20px 24px;
+    border-bottom: 1px solid var(--border); flex-wrap: wrap; gap: 12px;
+  }
+  nav a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 14px; }
+  nav a:hover, nav a.active { color: var(--accent); font-weight: 600; }
+  .layout {
+    max-width: 1180px; margin: 0 auto; padding: 32px 24px 90px;
+    display: grid; grid-template-columns: 250px 1fr; gap: 36px; align-items: start;
+  }
+  @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } .toc { position: static !important; } }
+  .toc {
+    position: sticky; top: 20px; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+    font-size: 13px; max-height: calc(100vh - 40px); overflow-y: auto;
+  }
+  .toc h4 { color: var(--accent); margin-bottom: 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
+  .toc a { display: block; color: var(--muted); text-decoration: none; padding: 4px 0; transition: color .15s; }
+  .toc a:hover { color: var(--text); }
+  main { min-width: 0; }
+  h1 { font-size: 32px; margin-bottom: 10px; line-height: 1.3; }
+  .lead { color: var(--muted); margin-bottom: 28px; font-size: 16px; }
+  h2 {
+    font-size: 22px; color: var(--accent); margin: 44px 0 14px;
+    padding-bottom: 8px; border-bottom: 1px solid var(--border);
+  }
+  h3 { font-size: 17px; color: var(--accent2); margin: 24px 0 10px; }
+  p, li { color: #cbd5e1; margin-bottom: 10px; font-size: 14.5px; }
+  ul, ol { padding-left: 22px; margin-bottom: 14px; }
+  pre {
+    background: #020617; border: 1px solid var(--border); border-radius: 10px;
+    padding: 16px; overflow: auto; margin: 12px 0 20px; font-size: 13px;
+    color: #34d399; line-height: 1.55;
+  }
+  code { background: #1e293b; padding: 2px 6px; border-radius: 4px; font-size: 12.5px; color: #f8fafc; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  pre code { background: none; padding: 0; color: #e2e8f0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 24px; font-size: 13.5px; }
+  th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+  th { background: var(--card); color: var(--accent); font-weight: 600; white-space: nowrap; }
+  tr:nth-child(even) td { background: rgba(15, 23, 42, 0.45); }
+  .callout {
+    background: rgba(56, 189, 248, 0.08); border-left: 4px solid var(--accent2);
+    border-radius: 8px; padding: 14px 16px; margin: 16px 0; font-size: 14px;
+  }
+  .callout.warn { background: rgba(251, 191, 36, 0.08); border-left-color: var(--warn); }
+  .tag { display: inline-block; padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 700; background: rgba(52,211,153,.15); color: var(--accent); }
 </style>
 </head>
 <body>
@@ -30,42 +72,369 @@
   <a href="index.html" style="margin-left:0;font-weight:800;color:#34d399;font-size:18px;">QuickMeet</a>
   <div>
     <a href="index.html">主页</a>
+    <a href="meet.html" style="color:#38bdf8;font-weight:700;">Web 会议室</a>
+    <a href="demo.html">测试 Demo</a>
+    <a href="clients.html">客户端指南</a>
     <a href="user-manual.html">用户手册</a>
     <a class="active" href="architecture-manual.html">架构手册</a>
   </div>
 </nav>
-<main>
-  <h1>QuickMeet 架构手册</h1>
-  <p class="lead">6-Crate 模块设计、SFU 转发引擎、NATS 分布式集群与 QuickRelay 多实例协同架构。</p>
 
-  <h2>1. 系统总体架构</h2>
-  <pre><code>WebRTC 客户端 ──(WSS/JWT)──► qm-signaling (房间/权限 + ice_dispatch)
-       │                            │ 1. 选出最低负载 QuickRelay 实例
-       │                            │ 2. 签发 Ephemeral TURN 凭证
-       │                            ▼
-       │                     core NATS (房间状态同步 / 心跳 / 故障迁移)
-       │                            │
-       └──(RTP/DTLS 经 QuickRelay)──► qm-sfu 媒体节点群 (VP8 / H.264 / Opus)</code></pre>
+<div class="layout">
+  <aside class="toc">
+    <h4>架构目录</h4>
+    <a href="#sec-overview">1. 总体架构与数据流</a>
+    <a href="#sec-crates">2. 6-Crate 模块边界与职责</a>
+    <a href="#sec-env-engine">3. 配置加载引擎与环境变量原理</a>
+    <a href="#sec-runtime-env">4. 运行期网络穿透环境变量详解</a>
+    <a href="#sec-cli">5. CLI 命令行参数完整参考</a>
+    <a href="#sec-config-dict">6. 全量配置参数字典 (9 大分段)</a>
+    <a href="#sec-ice-mdns">7. ICE 网关、mDNS 与云 EIP 穿透原理</a>
+    <a href="#sec-sfu-pipeline">8. SFU 媒体流水线与 MCU 混流原理</a>
+    <a href="#sec-cluster">9. NATS 分布式集群与跨区级联原理</a>
+    <a href="#sec-quickrelay">10. 对接 QuickRelay 动态选路原理</a>
+    <a href="#sec-ai-web">11. 机器视觉、本地大模型与 Web 架构</a>
+  </aside>
 
-  <h2>2. 6-Crate 工作区划分</h2>
-  <table>
-    <thead><tr><th>Crate</th><th>核心职责</th></tr></thead>
-    <tbody>
-      <tr><td><code>qm-common</code></td><td>统一错误模型、<code>figment</code> 多层配置（含 <code>[ice]</code>）、日志、CIDR 内网合规校验</td></tr>
-      <tr><td><code>qm-media</code></td><td>RTP/帧模型、VP8/H.264/Opus 封装、<code>webrtc-rs</code> <code>PeerConnection</code>（支持 STUN/TURN 注入）、<code>egress</code> 录制/AI、<code>mcu</code> 实时多画面混流与 <code>ai_vision</code>（CV 旁路抽帧 + VLM/LLM 网关）</td></tr>
-      <tr><td><code>qm-signaling</code></td><td>WebSocket/HTTP 信令、JWT、TLS 1.3、房间权限与等候室、<code>ice_dispatch</code> QuickRelay 选路、<code>collab</code>（群聊/举手/投票）、<code>whiteboard</code> 协作白板、<code>sip_bridge</code> 电话呼入网关与 <code>audit</code> 审计</td></tr>
-      <tr><td><code>qm-sfu</code></td><td>媒体路由、选择性转发、NACK/FEC 弱网恢复、200+ 流容量基准</td></tr>
-      <tr><td><code>qm-cluster</code></td><td>core NATS 房间状态同步、最低负载调度、心跳健康检查与 10s 故障迁移</td></tr>
-      <tr><td><code>demos/qm-demo</code></td><td>统一可执行入口（编解码验证 / 信令服务 / 集群节点 / 浏览器互通）</td></tr>
-    </tbody>
-  </table>
+  <main>
+    <h1>QuickMeet 架构原理与全量参数实现手册</h1>
+    <p class="lead">深度剖析 QuickMeet 从底层 <code>webrtc-rs</code> Socket 绑定、ICE mDNS/云公网 EIP 地址改写、三层配置与环境变量合并算法、SFU/MCU 双模媒体流水线、NATS 分布式故障迁移，到每一个 CLI 参数、环境变量与 TOML 配置字段的底层作用机制。</p>
 
-  <h2>3. 与 QuickRelay 多实例协同调度</h2>
-  <ul>
-    <li><strong>最低负载选路（<code>ice_dispatch::select_best_nodes</code>）</strong>：自动过滤 <code>/readyz</code> 为 503（Draining）或满载的 QuickRelay 实例，按 <code>active_allocations / max_allocations</code> 挑选最优节点。</li>
-    <li><strong>临时凭证签发（<code>ice_dispatch::issue_ephemeral_turn_cred</code>）</strong>：使用共享 <code>static-auth-secret</code> 动态生成 <code>&lt;expiry&gt;:&lt;user&gt;</code> + <code>base64(HMAC-SHA1)</code> 凭证，客户端直连 QuickRelay，无需经过单点 L4 代理。</li>
-    <li><strong>商用级进阶能力</strong>：<code>qm-sfu::pipeline</code>（<code>RoomMediaPipeline</code> 串联 GCC/TWCC 带宽估计 + Simulcast/Dynacast + E2EE 密文帧校验）、<code>qm-signaling::audit</code>（会议历史与权限审计）、<code>qm-media::egress</code>（<code>ffmpeg</code> 录制 + 本地硅基流动 AI 纪要）、<code>qm-cluster::cascade</code>（跨地域 SFU 级联防环路由）以及 Web/Flutter 多端 SDK。</li>
-  </ul>
-</main>
+    <!-- ==================== 1. 总体架构 ==================== -->
+    <h2 id="sec-overview">1. 总体架构与核心数据流</h2>
+    <p>QuickMeet 采用<strong>控制面（信令与房间调度）与数据面（WebRTC DTLS/SRTP 媒体转发）彻底分离</strong>的架构。信令层只负责身份鉴权（JWT）、房间准入控制、SDP 与 ICE Candidate 文本交换，<strong>绝不接触任何音视频字节</strong>；媒体字节通过 UDP 直连或经由 <code>QuickRelay</code> TURN ChannelData 零拷贝中继进入 <code>qm-sfu</code> / <code>qm-media</code>。</p>
+    <pre><code>┌──────────────────────────┐        HTTPS / WSS / HTTP (/session, /rooms, /ws)       ┌──────────────────────────────────────┐
+│  Web 会议室 (Jitsi UI)   │ ──────────────────────────────────────────────────────► │            qm-signaling              │
+│  Tauri / Flutter / 原生  │ ◄────────────────────────────────────────────────────── │  • SignalRouter / WsRouter / Rooms   │
+└────────────┬─────────────┘       1. JWT 校验 + 内网 CIDR 准入                      │  • IceGateway (mDNS &amp; 云 EIP 还原)   │
+             │                     2. ice_dispatch 挑选最低负载 QuickRelay 签发凭证   │  • Collab / Whiteboard / SIP Bridge  │
+             │                                                                       └──────────────────┬───────────────────┘
+             │ DTLS-SRTP / RTP / RTCP / SCTP DataChannel                                                │
+             │ (UDP 直连 或 QuickRelay TURN 0x4000 ChannelData)                                         │ core NATS (4222)
+             ▼                                                                                          ▼
+┌──────────────────────────────────────────────────────────────────────────┐         ┌──────────────────────────────────────┐
+│                         qm-media &amp; qm-sfu (数据面)                       │ ◄─────► │              qm-cluster              │
+│  • SettingEngine: EphemeralUDP(QM_UDP_PORT_MIN..MAX) + NAT 1:1 EIP       │         │  • 5s 心跳 + 2 次丢失 = 10s 判死     │
+│  • RoomMediaPipeline: GCC/TWCC 带宽估计 → Simulcast(q/h/f) + Dynacast    │         │  • 最低负载 Full 节点分配            │
+│  • E2EE 帧级密文透传校验 │ McuMixer (FFmpeg xstack/amix) │ AI Vision 抽帧 │         │  • Listener 旁听节点 400 万槽位扇出  │
+└──────────────────────────────────────────────────────────────────────────┘         └──────────────────────────────────────┘</code></pre>
+
+    <!-- ==================== 2. 6-Crate 模块划分 ==================== -->
+    <h2 id="sec-crates">2. 6-Crate 工作区边界与职责</h2>
+    <table>
+      <thead><tr><th>Crate 名称</th><th>源码路径</th><th>核心实现职责与架构边界</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><code>qm-common</code></td>
+          <td><code>crates/qm-common</code></td>
+          <td>零网络依赖的基础底座：定义统一错误分类 <code>ErrorKind</code>、IPv4 <code>Cidr</code> 位运算内网守卫（<code>ensure_private_host</code>）、三层配置引擎（<code>AppConfig</code> + 单下划线环境变量解析器）、<code>tracing</code> 结构化日志与原子 JSON/JSONL 落盘（<code>atomic_write_json</code>）。</td>
+        </tr>
+        <tr>
+          <td><code>qm-media</code></td>
+          <td><code>crates/qm-media</code></td>
+          <td>媒体编解码与 WebRTC 引擎装配：封装 <code>webrtc-rs v0.17.1</code> 的 <code>APIBuilder</code>、<code>SettingEngine</code>（UDP 端口段限制与 1:1 NAT 公网 IP 注入）、<code>BrowserNode</code> 双向音视频节奏驱动器、<code>McuMixer</code> 实时多画面合成、<code>egress</code> 会议录制以及 <code>ai_vision</code> 关键帧旁路采样器。</td>
+        </tr>
+        <tr>
+          <td><code>qm-signaling</code></td>
+          <td><code>crates/qm-signaling</code></td>
+          <td>纯函数化信令状态机与 HTTP/WS 网关：包含 <code>SignalRouter</code>（<code>/room/*</code> 与 <code>/rooms/*</code>）、<code>WsRouter</code>（ICE 乱序确定性重排队列）、<code>IceGatewayState</code>（浏览器互通网关、mDNS/EIP 候选改写、单二进制内置静态 Web 会议室托管）、<code>ice_dispatch</code>（QuickRelay 负载均衡选路）、<code>collab</code>、<code>whiteboard</code>、<code>sip_bridge</code> 与 <code>audit</code>。</td>
+        </tr>
+        <tr>
+          <td><code>qm-sfu</code></td>
+          <td><code>crates/qm-sfu</code></td>
+          <td>高性能选择性转发核心：实现 <code>RoomMediaPipeline</code>，串联 <code>bwe.rs</code>（GCC 延迟梯度与丢包率双驱带宽估计）、<code>simulcast.rs</code>（三层空间层 <code>q/h/f</code> 切换与无人订阅自动停推 <code>Dynacast</code>）、<code>e2ee.rs</code>（SFrame/Insertable Streams 头部鉴权与密文透传）、NACK 重传缓存与 FEC 弱网恢复。</td>
+        </tr>
+        <tr>
+          <td><code>qm-cluster</code></td>
+          <td><code>crates/qm-cluster</code></td>
+          <td>基于 core NATS 的无中心化集群协调器：按 <code>cluster_id</code> 隔离 Subject 命名空间，实现节点注册、周期心跳、最低负载房间路由、10 秒故障自动迁移以及 <code>CascadeRouter</code> 跨机房无环最短 RTT 级联树。</td>
+        </tr>
+        <tr>
+          <td><code>demos/qm-demo</code></td>
+          <td><code>demos/qm-demo</code></td>
+          <td>统一交付二进制 <code>qm-demo</code>：集成离线三编解码器确定性自检、<code>--signal</code> 信令与 Web 会议服务、<code>--cluster</code> NATS 集群节点模式、<code>--interop</code> 真实浏览器 ↔ SFU 互通会话驱动器。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- ==================== 3. 配置引擎与环境变量解析原理 ==================== -->
+    <h2 id="sec-env-engine">3. 三层配置加载引擎与单下划线环境变量解析原理</h2>
+    <p>在 <code>crates/qm-common/src/config.rs</code> 的 <code>load_from(config_dir)</code> 中，QuickMeet 使用确定性的三层覆盖链（后者覆盖前者）：</p>
+    <ol>
+      <li><strong>第一层（基础默认配置）</strong>：<code>{config_dir}/default.toml</code>（若目录为空则回退至 Rust 代码内 <code>AppConfig::default()</code>）；</li>
+      <li><strong>第二层（现场私有化文件覆盖）</strong>：<code>{config_dir}/local.json</code>（可选，存在即合入）；</li>
+      <li><strong>第三层（最高优先级环境变量）</strong>：<code>QM_&lt;SECTION&gt;_&lt;FIELD&gt;</code>，加上 CLI <code>--bind</code> 参数的最终覆写。</li>
+    </ol>
+
+    <div class="callout">
+      <strong>为什么不用 <code>figment::Env::split("_")</code>？—— 核心防坑原理：</strong><br>
+      标准库/第三方库常见的 <code>.split("_")</code> 会把环境变量里的<strong>所有</strong>下划线全部替换成点号 <code>.</code>。例如 <code>QM_MEDIA_SIGNALING_PORT=18081</code> 会被错误拆解为嵌套路径 <code>media.signaling.port</code>，而 Rust 结构体字段名实际叫 <code>media.signaling_port</code>，导致 Serde 静默丢弃未知键，出现“配了环境变量但端口根本没变”的幽灵故障。<br><br>
+      <strong>QuickMeet 的实现算法（<code>env_overrides_map()</code>）：</strong>
+      <ul>
+        <li><strong>只按去掉 <code>QM_</code> 后的第一个 <code>_</code> 分层</strong>：前半段作为 <code>section</code>，后半段完整保留下划线作为 <code>field</code>（例如 <code>QM_NETWORK_BIND_HOST</code> → <code>network.bind_host</code>）；</li>
+        <li><strong>嵌套子表特判下钻</strong>：<code>QM_AUTH_TLS_*</code> 自动识别 <code>tls_</code> 前缀并下钻写入三层路径 <code>auth.tls.*</code>；</li>
+        <li><strong>智能 JSON 类型推断（<code>value_from_env()</code>）</strong>：整数、布尔值（<code>true/false</code>）、JSON 数组（如 <code>QM_NETWORK_CIDRS='["192.168.0.0/24","10.0.0.0/8"]'</code>）自动转为对应强类型；而带小数点的字符串（如 <code>QM_AUTH_TLS_MIN_TLS_VERSION=1.3</code>）刻意保留为 <code>String</code>，防止被误解析成浮点数 <code>f64</code> 导致类型反序列化失败；</li>
+        <li><strong>白名单强校验 + 运行期变量放行</strong>：<code>known_section()</code> 对未知拼写（如写错成 <code>QM_MEDIA_PROT</code>）立即报错退出，拒绝静默忽略；同时通过 <code>is_runtime_only_env()</code> 专门放行 <code>QM_PUBLIC_IP</code>、<code>QM_UDP_PORT_MIN</code>、<code>QM_UDP_PORT_MAX</code>、<code>QM_WEBRTC_DEBUG</code> 四个底层引擎运行期变量。</li>
+      </ul>
+    </div>
+
+    <!-- ==================== 4. 运行期网络穿透环境变量详解 ==================== -->
+    <h2 id="sec-runtime-env">4. 运行期 WebRTC 网络穿透与调试环境变量详解</h2>
+    <p>当 QuickMeet 部署在阿里云、腾讯云、华为云、AWS 等拥有<strong>弹性公网 IP（EIP，网卡本身只有 VPC 内网地址如 <code>172.16.0.15</code>，公网 IP 通过云网关 1:1 DNAT/SNAT 映射）</strong>的云主机或 Docker 容器中时，以下 4 个运行期环境变量直接控制底层 <code>webrtc-rs</code> 与 <code>ice_gateway</code> 的网络行为：</p>
+
+    <pre><code># 典型云服务器启动命令示例：
+QM_PUBLIC_IP=120.48.95.95 QM_UDP_PORT_MIN=50000 QM_UDP_PORT_MAX=50100 \
+  ./qm-demo --bind 0.0.0.0 --interop --room vp8 --stream camera</code></pre>
+
+    <table>
+      <thead>
+        <tr>
+          <th>环境变量</th>
+          <th>示例值</th>
+          <th>读取源码位置</th>
+          <th>底层作用原理与解决的问题</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>QM_PUBLIC_IP</code></td>
+          <td><code>120.48.95.95</code></td>
+          <td>
+            1. <code>qm-media/src/peer_connection.rs::default_api()</code><br>
+            2. <code>qm-signaling/src/ice_gateway.rs::own_candidate_addr()</code>
+          </td>
+          <td>
+            <strong>云服务器 1:1 NAT 公网候选 IP 映射：</strong><br>
+            云服务器网卡上只有内网 IP（如 <code>172.16.x.x</code>），没有绑定公网 IP <code>120.48.95.95</code>。若不设置该变量，<code>webrtc-rs</code> 枚举网卡生成的 ICE Host Candidate 地址是内网 IP 或 <code>.local</code>，外部公网浏览器根本无法路由 UDP 包到该内网地址。<br>
+            设置 <code>QM_PUBLIC_IP=120.48.95.95</code> 后，系统执行双重保障：<br>
+            ① 在 <code>webrtc-rs</code> 底层调用 <code>SettingEngine::set_nat_1to1_ips(vec![ip], RTCIceCandidateType::Host)</code>，使 ICE Agent 直接在 SDP/Candidate 中产出公网 IP `120.48.95.95`；<br>
+            ② 在 <code>ice_gateway.rs</code> 出网改写层，将 SFU 产生的任何 `.local`、`0.0.0.0` 或私有网段 Candidate 主机名统一替换为 <code>120.48.95.95</code>。<br>
+            <em>（注：即使未显式设置 `QM_PUBLIC_IP`，当 `--bind 0.0.0.0` 时，网关也会从浏览器 HTTP 请求的 `Host: 120.48.95.95:8083` 头自动推断出 `120.48.95.95` 作为兜底；但显式设置 `QM_PUBLIC_IP` 能直接注入 `webrtc-rs` 底层 ICE 状态机，优先级最高、最稳定。）</em>
+          </td>
+        </tr>
+        <tr>
+          <td><code>QM_UDP_PORT_MIN</code></td>
+          <td><code>50000</code></td>
+          <td><code>qm-media/src/peer_connection.rs::default_api()</code></td>
+          <td>
+            <strong>WebRTC 媒体 UDP 端口池下界：</strong><br>
+            默认情况下，操作系统会为每个 WebRTC `RTCPeerConnection` 随机分配 `1024..65535` 之间的任意临时 UDP 端口。但在云服务器安全组或企业防火墙环境中，不可能把全部 6 万个 UDP 端口对公网敞开。<br>
+            当同时设置 <code>QM_UDP_PORT_MIN</code> 与 <code>QM_UDP_PORT_MAX</code>（且 `0 &lt; MIN &lt;= MAX`）时，<code>default_api()</code> 会构造 <code>EphemeralUDP::new(min_p, max_p)</code> 并注入 <code>SettingEngine::set_udp_network(UDPNetwork::Ephemeral(eph))</code>，强制所有 ICE / DTLS / SRTP / SRTCP 媒体套接字<strong>严格只在 `[MIN, MAX]` 闭区间内绑定 UDP 端口</strong>。
+          </td>
+        </tr>
+        <tr>
+          <td><code>QM_UDP_PORT_MAX</code></td>
+          <td><code>50100</code></td>
+          <td><code>qm-media/src/peer_connection.rs::default_api()</code></td>
+          <td>
+            <strong>WebRTC 媒体 UDP 端口池上界：</strong><br>
+            与 <code>QM_UDP_PORT_MIN</code> 成对使用。例如设为 `50000` ~ `50100`（共 101 个端口），由于 `webrtc-rs` 默认启用 BUNDLE（音视频与 DataChannel 复用单个 UDP 端口），101 个 UDP 端口即可支撑约 100 路并发 `PeerConnection` 会话，云安全组只需放行一条规则：<code>UDP 50000-50100</code>。
+          </td>
+        </tr>
+        <tr>
+          <td><code>QM_WEBRTC_DEBUG</code></td>
+          <td><code>1</code></td>
+          <td><code>qm-media/src/peer_connection.rs</code> (<code>attach_handlers</code> / <code>run</code>)</td>
+          <td>
+            <strong>底层 RTP/ICE/DTLS 诊断开关：</strong><br>
+            只要环境变量中存在该键（任意非空值），即挂载 `StderrLogger` 将 `webrtc-rs` 内部 `log` crate 的 STUN 校验、DTLS 握手输出到 `stderr`，并在每条远端媒体轨道收到<strong>首个 RTP 包</strong>时打印精确的 `PayloadType`、`SequenceNumber`、`SSRC`、载荷字节数以及本地/远端完整 Transceiver 方向与 SDP 原文。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- ==================== 5. CLI 参数完整参考 ==================== -->
+    <h2 id="sec-cli">5. <code>qm-demo</code> CLI 命令行参数完整参考</h2>
+    <p>定义于 <code>demos/qm-demo/src/main.rs::Args</code>（基于 <code>clap::Parser</code>）：</p>
+    <table>
+      <thead><tr><th>CLI 参数</th><th>类型 / 默认值</th><th>详细功能与内部执行路径</th></tr></thead>
+      <tbody>
+        <tr><td><code>--config &lt;DIR&gt;</code></td><td><code>String</code> (<code>./config</code>)</td><td>指定配置目录路径，依次尝试加载该目录下的 <code>default.toml</code> 与 <code>local.json</code>。</td></tr>
+        <tr><td><code>--bind &lt;IP&gt;</code></td><td><code>Option&lt;String&gt;</code> (默认不覆盖)</td><td>最高优先级覆盖 <code>cfg.network.bind_host</code>（同时在 <code>--interop</code> 模式下作为 ICE 网关监听地址，未传时 <code>--interop</code> 默认绑 <code>127.0.0.1</code>）。云端或跨机访问传 <code>--bind 0.0.0.0</code> 或内网网卡 IP。</td></tr>
+        <tr><td><code>--signal</code></td><td><code>bool</code> (<code>false</code>)</td><td>先运行三编解码器自检，随后启动常驻 HTTP/REST 信令与房间调度服务（监听 <code>network.bind_host:media.signaling_port</code>，默认 <code>8081</code>），同时在 <code>/</code> 与 <code>/meet</code> 托管内置的 Jitsi 风格 Web 视频会议室，以及 30 秒周期的等候室/预约/空房回收调度器。</td></tr>
+        <tr><td><code>--cluster</code></td><td><code>bool</code> (<code>false</code>)</td><td>进入 NATS 分布式集群节点模式（<code>qm_cluster::run_cluster</code>）：校验内网合规配置后连接 <code>cluster.server:cluster.port</code>（默认 <code>127.0.0.1:4222</code>），启动心跳广播、负载上报与故障迁移状态机。若本机未启动 <code>nats-server</code>，节点会自动退化为单机模式并在下一心跳周期重连。</td></tr>
+        <tr><td><code>--frames &lt;N&gt;</code></td><td><code>u32</code> (<code>10</code>)</td><td>启动期离线编解码验证（VP8 / H.264 / Opus）每个编解码器往返测试的帧数。</td></tr>
+        <tr><td><code>--json-report</code></td><td><code>bool</code> (<code>false</code>)</td><td>将三编解码器收发无损校验报告以原子写方式输出至 <code>{storage.data_dir}/codec-report.json</code>。</td></tr>
+        <tr><td><code>--interop</code></td><td><code>bool</code> (<code>false</code>, 需 <code>--features webrtc</code>)</td><td>启动真实浏览器 ↔ SFU 互通模式：在 <code>media.port + 3</code>（默认 <code>8083</code>）启动 HTTP ICE 网关，同时在同一进程内拉起真实 `webrtc-rs` `BrowserNode` 预注册到指定房间，等待浏览器接入完成双向 VP8/H.264 + Opus + DataChannel 媒体互通。</td></tr>
+        <tr><td><code>--room &lt;NAME&gt;</code></td><td><code>String</code> (<code>interop</code>)</td><td><code>--interop</code> 模式下 SFU 节点预注册的房间号。浏览器端打开页面时会自动请求 <code>GET /sessions</code> 识别并填入该房间号。</td></tr>
+        <tr><td><code>--stream &lt;KIND&gt;</code></td><td><code>String</code> (<code>camera</code>)</td><td><code>--interop</code> 模式下 SFU 回发媒体流组合：<code>camera</code>（VP8 视频 + Opus 音频）、<code>screen</code>（H.264 屏幕流 + Opus 音频）或 <code>mic</code>（纯 Opus 音频）。</td></tr>
+        <tr><td><code>--h264</code></td><td><code>bool</code> (<code>false</code>)</td><td><code>--interop</code> 模式下即使 <code>--stream camera</code> 也强制使用 H.264（<code>packetization-mode=1</code>）作为视频轨道编解码器。</td></tr>
+        <tr><td><code>--duration &lt;SECS&gt;</code></td><td><code>u64</code> (<code>300</code>)</td><td><code>--interop</code> 会话的最长等待与运行秒数（默认 300 秒），到期后自动输出 SFU 侧收发统计报告并优雅关闭 PeerConnection。</td></tr>
+      </tbody>
+    </table>
+
+    <!-- ==================== 6. 全量配置参数字典 ==================== -->
+    <h2 id="sec-config-dict">6. 全量配置参数字典（<code>AppConfig</code> 9 大分段 · 56 个字段）</h2>
+    <p>以下列出 <code>config/default.toml</code> 中所有配置结构体字段、类型、默认值、对应的环境变量名及启动期校验约束：</p>
+
+    <h3>6.1 <code>[media]</code> — 媒体与信令端口配置（<code>MediaConfig</code>）</h3>
+    <table>
+      <thead><tr><th>TOML 字段</th><th>环境变量覆盖名</th><th>类型 / 默认值</th><th>原理、用途与约束</th></tr></thead>
+      <tbody>
+        <tr><td><code>media.port</code></td><td><code>QM_MEDIA_PORT</code></td><td><code>u16</code> / <code>8080</code></td><td>媒体服务基准监听端口（必须 `&gt; 0`）。注：`--interop` 网关端口由 `media.port + 3` 推导（默认 `8083`）。</td></tr>
+        <tr><td><code>media.signaling_port</code></td><td><code>QM_MEDIA_SIGNALING_PORT</code></td><td><code>u16</code> / <code>8081</code></td><td>信令 HTTP/WebSocket 服务监听端口（必须 `&gt; 0`）。`IceGatewayState::from_config` 默认端口为 `signaling_port + 2`（`8083`）。</td></tr>
+        <tr><td><code>media.max_participants</code></td><td><code>QM_MEDIA_MAX_PARTICIPANTS</code></td><td><code>usize</code> / <code>64</code></td><td>单会议媒体层最大并发参与者数，`0` 表示不设硬上限。</td></tr>
+        <tr><td><code>media.idle_timeout_secs</code></td><td><code>QM_MEDIA_IDLE_TIMEOUT_SECS</code></td><td><code>u64</code> / <code>600</code></td><td>单条 `PeerConnection` 无任何 RTP/RTCP 活动的空闲回收超时（秒）。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>6.2 <code>[network]</code> — 私有化网段准入与绑定配置（<code>NetworkConfig</code>）</h3>
+    <table>
+      <thead><tr><th>TOML 字段</th><th>环境变量覆盖名</th><th>类型 / 默认值</th><th>原理、用途与约束</th></tr></thead>
+      <tbody>
+        <tr><td><code>network.cidrs</code></td><td><code>QM_NETWORK_CIDRS</code></td><td><code>Vec&lt;String&gt;</code> / <code>["192.168.0.0/24"]</code></td><td><strong>私有化内网准入白名单（不可为空）</strong>：信令接口 `/room/{id}/join|offer|candidate`、集群节点地址、本地 AI 接口地址均会调用 `Error::ensure_private_host` 校验 IP 是否落在此 CIDR 列表内，越界直接返回 `403 Forbidden`。环境变量传入须为 JSON 数组字符串，如 `'["192.168.0.0/16","10.0.0.0/8","172.16.0.0/12"]'`。</td></tr>
+        <tr><td><code>network.bind_host</code></td><td><code>QM_NETWORK_BIND_HOST</code></td><td><code>String</code> / <code>"192.168.0.10"</code></td><td>信令服务与网关绑定的网卡 IPv4 地址。单机测试设为 `127.0.0.1`，容器或全网卡监听设为 `0.0.0.0`。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>6.3 <code>[ice]</code> — 对接 QuickRelay STUN/TURN 穿透配置（<code>IceSettings</code>）</h3>
+    <table>
+      <thead><tr><th>TOML 字段</th><th>环境变量覆盖名</th><th>类型 / 默认值</th><th>原理、用途与约束</th></tr></thead>
+      <tbody>
+        <tr><td><code>ice.stun_urls</code></td><td><code>QM_ICE_STUN_URLS</code></td><td><code>Vec&lt;String&gt;</code> / <code>[]</code></td><td>STUN 服务器地址列表（如 `["stun:120.48.95.95:3478"]`），用于获取 Server-Reflexive (`srflx`) 公网映射候选。留空则仅用内网 `host` 候选。</td></tr>
+        <tr><td><code>ice.turn_urls</code></td><td><code>QM_ICE_TURN_URLS</code></td><td><code>Vec&lt;String&gt;</code> / <code>[]</code></td><td>QuickRelay TURN 中继地址列表（支持 `?transport=udp`、`?transport=tcp` 及 `turns:` TLS 5349）。</td></tr>
+        <tr><td><code>ice.turn_username</code></td><td><code>QM_ICE_TURN_USERNAME</code></td><td><code>String</code> / <code>""</code></td><td>TURN 认证用户名（支持静态账号或 `ice_dispatch` 签发的 `&lt;unix_expiry&gt;:&lt;user_id&gt;` 临时用户名）。</td></tr>
+        <tr><td><code>ice.turn_credential</code></td><td><code>QM_ICE_TURN_CREDENTIAL</code></td><td><code>String</code> / <code>""</code></td><td>TURN 密码或 `base64(HMAC-SHA1(static_auth_secret, username))` 动态临时密钥。</td></tr>
+        <tr><td><code>ice.force_relay</code></td><td><code>QM_ICE_FORCE_RELAY</code></td><td><code>bool</code> / <code>false</code></td><td>设为 `true` 时将 `RTCIceTransportPolicy` 切为 `Relay`，丢弃所有本地直连与 STUN 候选，强制 100% 流量走 QuickRelay TURN 中继（用于跨严格对称 NAT 验证或隐藏双端真实 IP）。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>6.4 <code>[auth]</code> &amp; <code>[auth.tls]</code> — JWT 强制鉴权与 WSS 加密（<code>AuthConfig</code> / <code>TlsConfig</code>）</h3>
+    <table>
+      <thead><tr><th>TOML 字段</th><th>环境变量覆盖名</th><th>类型 / 默认值</th><th>原理、用途与约束</th></tr></thead>
+      <tbody>
+        <tr><td><code>auth.enabled</code></td><td><code>QM_AUTH_ENABLED</code></td><td><code>bool</code> / <code>false</code></td><td>JWT 强制鉴权总开关。生产环境必须开启；开启后未带有效 Token 的信令连接在握手期即被直接拒绝，不泄露任何房间信息。</td></tr>
+        <tr><td><code>auth.jwt_secret</code></td><td><code>QM_AUTH_JWT_SECRET</code></td><td><code>String</code> / <code>""</code></td><td>HS256 对称签名密钥。<strong>强校验</strong>：当 `auth.enabled = true` 时必须非空且长度 <strong>≥ 32 字节</strong>，否则服务拒绝启动（防短密钥爆破与“假开启”）。</td></tr>
+        <tr><td><code>auth.jwt_algorithm</code></td><td><code>QM_AUTH_JWT_ALGORITHM</code></td><td><code>String</code> / <code>"HS256"</code></td><td>本期仅支持本地零外部依赖的 `HS256`，填其他算法启动即报错。</td></tr>
+        <tr><td><code>auth.jwt_exp_secs</code></td><td><code>QM_AUTH_JWT_EXP_SECS</code></td><td><code>u64</code> / <code>86400</code></td><td>签发 Token 的默认有效期（秒，默认 24 小时）。</td></tr>
+        <tr><td><code>auth.jwt_clock_skew_secs</code></td><td><code>QM_AUTH_JWT_CLOCK_SKEW_SECS</code></td><td><code>u64</code> / <code>60</code></td><td>允许私有化内网机器之间的 NTP 时钟漂移宽限窗口（秒）。</td></tr>
+        <tr><td><code>auth.jwt_verify_exp</code></td><td><code>QM_AUTH_JWT_VERIFY_EXP</code></td><td><code>bool</code> / <code>true</code></td><td>是否强制校验 JWT `exp` 过期时间戳。</td></tr>
+        <tr><td><code>auth.jwt_issuer</code></td><td><code>QM_AUTH_JWT_ISSUER</code></td><td><code>String</code> / <code>""</code></td><td>校验 JWT `iss` 签发方声明，留空不校验。</td></tr>
+        <tr><td><code>auth.jwt_audience</code></td><td><code>QM_AUTH_JWT_AUDIENCE</code></td><td><code>String</code> / <code>""</code></td><td>校验 JWT `aud` 受众声明，留空不校验。</td></tr>
+        <tr><td><code>auth.jwt_required_domain</code></td><td><code>QM_AUTH_JWT_REQUIRED_DOMAIN</code></td><td><code>String</code> / <code>""</code></td><td>企业 SSO 域后缀准入（如 `"corp.internal"`），要求 `sub` 必须归属该企业域。</td></tr>
+        <tr><td><code>auth.tls.enabled</code></td><td><code>QM_AUTH_TLS_ENABLED</code></td><td><code>bool</code> / <code>false</code></td><td>是否开启信令 TLS/WSS 加密监听。</td></tr>
+        <tr><td><code>auth.tls.cert_file</code> / <code>key_file</code></td><td><code>QM_AUTH_TLS_CERT_FILE</code> / <code>KEY_FILE</code></td><td><code>String</code> / <code>""</code></td><td>PEM 证书与私钥文件路径（必须成对填写或同时留空）。</td></tr>
+        <tr><td><code>auth.tls.cert_pem</code> / <code>key_pem</code></td><td><code>QM_AUTH_TLS_CERT_PEM</code> / <code>KEY_PEM</code></td><td><code>String</code> / <code>""</code></td><td>内联 PEM 证书与私钥文本（若文件与内联均留空且开启 TLS，启动时自动用 `rcgen` 生成含 `localhost/127.0.0.1/0.0.0.0` SAN 的自签证书）。</td></tr>
+        <tr><td><code>auth.tls.self_signed_cn</code></td><td><code>QM_AUTH_TLS_SELF_SIGNED_CN</code></td><td><code>String</code> / <code>"QuickMeet Signaling"</code></td><td>自动生成自签证书时的 Common Name。</td></tr>
+        <tr><td><code>auth.tls.self_signed_days</code></td><td><code>QM_AUTH_TLS_SELF_SIGNED_DAYS</code></td><td><code>u32</code> / <code>90</code></td><td>自动自签证书有效天数（必须 `&gt; 0`）。</td></tr>
+        <tr><td><code>auth.tls.bind_host</code></td><td><code>QM_AUTH_TLS_BIND_HOST</code></td><td><code>String</code> / <code>""</code></td><td>TLS 独立绑定地址，留空则继承 `network.bind_host`。</td></tr>
+        <tr><td><code>auth.tls.min_tls_version</code></td><td><code>QM_AUTH_TLS_MIN_TLS_VERSION</code></td><td><code>String</code> / <code>"1.2"</code></td><td>最低 TLS 协议版本，仅接受 `"1.2"` 或 `"1.3"`。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>6.5 <code>[room]</code> — 房间权限、等候室、空房回收与会议预约（<code>RoomConfig</code>）</h3>
+    <table>
+      <thead><tr><th>TOML 字段</th><th>环境变量覆盖名</th><th>类型 / 默认值</th><th>原理、用途与约束</th></tr></thead>
+      <tbody>
+        <tr><td><code>room.grace_secs</code></td><td><code>QM_ROOM_GRACE_SECS</code></td><td><code>u64</code> / <code>300</code></td><td><strong>空房宽限期（必须 `&gt; 0`，默认 5 分钟）</strong>：最后一名参会者离开后保留房间状态 300 秒，防止网络闪断重连时房间已被销毁；超时后由 30s 调度循环彻底回收内存。</td></tr>
+        <tr><td><code>room.max_events</code></td><td><code>QM_ROOM_MAX_EVENTS</code></td><td><code>usize</code> / <code>256</code></td><td>单房间状态变更环形事件队列上限（必须 `&gt; 0`），防止长会议内存无限增长。</td></tr>
+        <tr><td><code>room.default_max_participants</code></td><td><code>QM_ROOM_DEFAULT_MAX_PARTICIPANTS</code></td><td><code>usize</code> / <code>64</code></td><td>新建房间未指定人数上限时的默认容量（硬上限 `≤ 512`）；满员后新加入成员自动进入等候室队列。</td></tr>
+        <tr><td><code>room.default_waiting_room</code></td><td><code>QM_ROOM_DEFAULT_WAITING_ROOM</code></td><td><code>bool</code> / <code>false</code></td><td>新建房间是否默认开启等候室（开启后非主持人须经 `POST /rooms/approve/{room}/{peer}` 放行）。</td></tr>
+        <tr><td><code>room.approval_timeout_secs</code></td><td><code>QM_ROOM_APPROVAL_TIMEOUT_SECS</code></td><td><code>u64</code> / <code>60</code></td><td>等候室等待主持人审批的超时秒数（必须 `&gt; 0`），超时自动按拒绝清理。</td></tr>
+        <tr><td><code>room.appt_reminder_mins</code></td><td><code>QM_ROOM_APPT_REMINDER_MINS</code></td><td><code>u64</code> / <code>15</code></td><td>预约会议会前提前多少分钟触发提醒事件（`0` 为关闭，上限 `1440` 即 24 小时）。</td></tr>
+        <tr><td><code>room.appt_auto_create_lead_secs</code></td><td><code>QM_ROOM_APPT_AUTO_CREATE_LEAD_SECS</code></td><td><code>u64</code> / <code>60</code></td><td>预约会议开始前提前多少秒自动建好房间（上限 `3600` 秒）。</td></tr>
+        <tr><td><code>room.notify_in_app</code> / <code>desktop</code> / <code>mobile</code></td><td><code>QM_ROOM_NOTIFY_*</code></td><td><code>bool</code> / <code>true</code></td><td>内网站内信、桌面端、移动端三条预约通知事件投递通道开关（纯内网分发，无公网推送）。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>6.6 <code>[cluster]</code> — NATS 分布式集群与旁听扇出配置（<code>ClusterConfig</code>）</h3>
+    <table>
+      <thead><tr><th>TOML 字段</th><th>环境变量覆盖名</th><th>类型 / 默认值</th><th>原理、用途与约束</th></tr></thead>
+      <tbody>
+        <tr><td><code>cluster.server</code></td><td><code>QM_CLUSTER_SERVER</code></td><td><code>String</code> / <code>"127.0.0.1"</code></td><td>core NATS 协调节点 IPv4 地址（必须是 `127.0.0.1` 回环或落在 `network.cidrs` 内网白名单中，严禁填公网地址）。</td></tr>
+        <tr><td><code>cluster.port</code></td><td><code>QM_CLUSTER_PORT</code></td><td><code>u16</code> / <code>4222</code></td><td>NATS 客户端连接端口（必须 `&gt; 0`）。</td></tr>
+        <tr><td><code>cluster.cluster_id</code></td><td><code>QM_CLUSTER_CLUSTER_ID</code></td><td><code>String</code> / <code>"quickmeet"</code></td><td>集群命名空间前缀，NATS Subject 格式为 `qm.{cluster_id}.*`，多套环境共用同一 NATS 互不串流。</td></tr>
+        <tr><td><code>cluster.node_id</code></td><td><code>QM_CLUSTER_NODE_ID</code></td><td><code>String</code> / <code>"node-1"</code></td><td>当前媒体节点在集群中的唯一 ID，写入心跳包与房间所有权表。</td></tr>
+        <tr><td><code>cluster.advertised_addr</code></td><td><code>QM_CLUSTER_ADVERTISED_ADDR</code></td><td><code>String</code> / <code>"192.168.0.10:8080"</code></td><td>本节点向集群内其他旁听/级联节点通告的回源拉流内网 `IPv4:Port`。</td></tr>
+        <tr><td><code>cluster.node_role</code></td><td><code>QM_CLUSTER_NODE_ROLE</code></td><td><code>NodeRole</code> / <code>"full"</code></td><td>节点角色：`full`（全功能双向 SFU 节点，参与新房间调度）或 `listener`（只收远端流并向海量观众单向扇出的旁听节点）。</td></tr>
+        <tr><td><code>cluster.heartbeat_secs</code></td><td><code>QM_CLUSTER_HEARTBEAT_SECS</code></td><td><code>u64</code> / <code>5</code></td><td>节点向 NATS 广播存活与负载快照的心跳周期（秒）。</td></tr>
+        <tr><td><code>cluster.unhealthy_misses</code></td><td><code>QM_CLUSTER_UNHEALTHY_MISSES</code></td><td><code>u64</code> / <code>2</code></td><td>连续丢失多少次心跳判定节点宕机。<strong>判死窗口 = `heartbeat_secs × unhealthy_misses` = 5 × 2 = 10 秒</strong>。</td></tr>
+        <tr><td><code>cluster.failover_target_secs</code></td><td><code>QM_CLUSTER_FAILOVER_TARGET_SECS</code></td><td><code>u64</code> / <code>10</code></td><td>判定节点故障后完成房间所有权接管与客户端重路由的目标 SLA 秒数。</td></tr>
+        <tr><td><code>cluster.join_target_secs</code></td><td><code>QM_CLUSTER_JOIN_TARGET_SECS</code></td><td><code>u64</code> / <code>30</code></td><td>新扩容节点上线后进入可调度池的目标时间窗口（秒）。</td></tr>
+        <tr><td><code>cluster.request_timeout_secs</code></td><td><code>QM_CLUSTER_REQUEST_TIMEOUT_SECS</code></td><td><code>u64</code> / <code>3</code></td><td>单次 NATS RPC 请求超时（<strong>硬约束：`0 &lt; request_timeout_secs &lt; heartbeat_secs`</strong>，防止单次慢请求被误判为节点死机）。</td></tr>
+        <tr><td><code>cluster.max_rooms_per_node</code></td><td><code>QM_CLUSTER_MAX_ROOMS_PER_NODE</code></td><td><code>usize</code> / <code>64</code></td><td>单台 `full` 节点允许承接的最大活跃房间数上限。</td></tr>
+        <tr><td><code>cluster.listener_capacity</code></td><td><code>QM_CLUSTER_LISTENER_CAPACITY</code></td><td><code>usize</code> / <code>20000</code></td><td>单台 `listener` 旁听节点可承载的只收流观众并发上限。</td></tr>
+        <tr><td><code>cluster.listener_fanout</code></td><td><code>QM_CLUSTER_LISTENER_FANOUT</code></td><td><code>usize</code> / <code>200</code></td><td>单条上行流折算为多少倍单向旁听观众的权重系数（总旁听槽位权重 = `200 × 20000 = 4,000,000`）。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>6.7 <code>[logging]</code>、<code>[storage]</code>、<code>[ai]</code> — 日志、本地落盘与私有大模型配置</h3>
+    <table>
+      <thead><tr><th>TOML 字段</th><th>环境变量覆盖名</th><th>类型 / 默认值</th><th>原理、用途与约束</th></tr></thead>
+      <tbody>
+        <tr><td><code>logging.level</code></td><td><code>QM_LOGGING_LEVEL</code></td><td><code>String</code> / <code>"info"</code></td><td>`tracing` 过滤表达式，支持 `info,webrtc=debug,qm_sfu=trace`（注意逗号后不可有空格）。</td></tr>
+        <tr><td><code>logging.file_dir</code></td><td><code>QM_LOGGING_FILE_DIR</code></td><td><code>String</code> / <code>""</code></td><td>日志文件输出目录，留空仅输出至标准输出 `stdout`。</td></tr>
+        <tr><td><code>logging.json</code></td><td><code>QM_LOGGING_JSON</code></td><td><code>bool</code> / <code>false</code></td><td>开启 JSON 结构化日志行输出，便于容器日志采集。</td></tr>
+        <tr><td><code>storage.data_dir</code></td><td><code>QM_STORAGE_DATA_DIR</code></td><td><code>String</code> / <code>"./data/meetings"</code></td><td>会议录制文件（MP4/WebM）、审计日志（JSONL）与自检报告的本地存储根目录，数据不出域。</td></tr>
+        <tr><td><code>storage.encrypted</code></td><td><code>QM_STORAGE_ENCRYPTED</code></td><td><code>bool</code> / <code>false</code></td><td>本地落盘文件静态加密开关。</td></tr>
+        <tr><td><code>ai.enabled</code></td><td><code>QM_AI_ENABLED</code></td><td><code>bool</code> / <code>false</code></td><td>本地大模型会议纪要与视觉推理网关总开关。</td></tr>
+        <tr><td><code>ai.base_url</code></td><td><code>QM_AI_BASE_URL</code></td><td><code>String</code> / <code>"http://127.0.0.1:3000/v1"</code></td><td>本地私有化部署的硅基流动 / vLLM / Ollama OpenAI 兼容接口地址（强制校验必须为内网或回环地址，禁止调用公网第三方 API）。</td></tr>
+        <tr><td><code>ai.timeout_ms</code></td><td><code>QM_AI_TIMEOUT_MS</code></td><td><code>u64</code> / <code>30000</code></td><td>单次本地大模型推理 HTTP 超时毫秒数。</td></tr>
+      </tbody>
+    </table>
+
+    <!-- ==================== 7. ICE 网关与 mDNS/EIP 穿透深度原理 ==================== -->
+    <h2 id="sec-ice-mdns">7. ICE 网关、Chrome mDNS 缺陷修复与云公网 EIP 自动穿透原理</h2>
+    <p>在无公网 STUN 的私有化内网或云服务器 1:1 NAT 环境下，浏览器与 Rust `webrtc-rs v0.17.1` 直连存在两个极其隐蔽的协议级陷阱，`crates/qm-signaling/src/ice_gateway.rs` 对此做了彻底的架构级根治：</p>
+
+    <h3>7.1 陷阱一：Chrome `.local` mDNS 压缩指针与 `webrtc-ice 0.17.2` 地址匹配断链</h3>
+    <ul>
+      <li><strong>根因剖析</strong>：Chrome 默认将本机 ICE Host Candidate 的 IP 遮蔽为 `&lt;uuid&gt;.local`（mDNS）。一者 Chrome 发出的 mDNS 响应报文使用了 DNS 域名压缩指针，`webrtc-mdns` 按字面名无法命中；二者即使解析成功，`webrtc-ice 0.17.2` 内部 `agent_internal.rs::find_remote_candidate` 校验远端 STUN Binding Success 时比对的是 `c.address() == ip.to_string()`，而 `set_ip()` 收到 mDNS 结果后只更新了 `resolved_addr` 却<strong>从未更新 `self.address`</strong>！导致 SFU 永远打印 `discard success message, no such remote`，ICE 卡死在 `Checking`。</li>
+      <li><strong>网关确定性还原实现</strong>：`start_gateway` 在 TCP `AddrStream` 建立瞬间捕获浏览器真实的对端 Socket IP（`note_peer_addr`）。当浏览器 `POST /session/{sid}/ice` 提交 `&lt;uuid&gt;.local` 候选时，`rewrite_ice_submit` -> `normalize_mdns_candidate` 在入库前直接将第 4 个空白分隔 Token（`.local` 主机名）无损替换为浏览器真实的字面 IP，从根源上绕开损坏的 mDNS 链路。</li>
+    </ul>
+
+    <h3>7.2 陷阱二：`--bind 0.0.0.0` 与云服务器 1:1 EIP NAT 下 SFU 候选不可达</h3>
+    <ul>
+      <li><strong>根因剖析</strong>：当服务端在云主机上使用 `--bind 0.0.0.0` 启动时，SFU 本地登记地址为 `0.0.0.0`（Unspecified），且云主机网卡自身只有 VPC 私网 IP（如 `172.16.0.15`）。若直接将 `0.0.0.0` 或 `172.16.0.15` 发给公网浏览器，浏览器 ICE 检查必然超时失败。</li>
+      <li><strong>三级优先解析算法（`own_candidate_addr` + `rewrite_mdns_for`）</strong>：
+        <ol>
+          <li><strong>最高优先级</strong>：读取环境变量 `QM_PUBLIC_IP`（若已配置合法非 `0.0.0.0` IP，直接返回）；</li>
+          <li><strong>次高优先级（公私网跨域自动识别）</strong>：每次处理浏览器请求时，`note_host_header` 从 HTTP `Host: 120.48.95.95:8083` 提取浏览器实际访问的目标字面 IP `inferred_host_ip`。若 SFU 绑定的是私网/回环 IP 而 `inferred_host_ip` 是公网 IP，自动升级为该公网 EIP；</li>
+          <li><strong>兜底回退</strong>：若 SFU 绑定为 `0.0.0.0`，直接采用 `inferred_host_ip`；`rewrite_mdns_for` 在浏览器拉取 `/peer-ice` 时利用 `replace_candidate_host` 将 SFU 候选中的 `.local`、`0.0.0.0` 或不可达内网 IP 实时改写为公网 EIP。</li>
+        </ol>
+      </li>
+    </ul>
+
+    <h3>7.3 陷阱三：独立音视频任务节奏器与 Compound ICE 多 m 线投递</h3>
+    <ul>
+      <li><strong>音视频独立协程发包（`demos/qm-demo/src/interop.rs::drive_track`）</strong>：视频单帧分片与 SRTP AES 加密耗时可达数毫秒，若与 20ms 一帧的 Opus 音频共用同一个串行循环，音频时间轴会被严重拖慢。因此 QuickMeet 为每个 `TrackLocalStaticSample` 派生独立的 `tokio::spawn` 定时器任务，并取真实首帧写入时刻发布到 `/session/{sid}/meta` 作为端到端延迟测量锚点。</li>
+      <li><strong>`sdpMid` 自动补全</strong>：`webrtc-rs 0.17.1` 的 `RTCIceCandidate::to_json()` 硬编码 `sdp_mid: Some("")`，而浏览器要求 `sdpMid` 与 `sdpMLineIndex` 严格对齐 m 线（视频 `"0"`、音频 `"1"`），`interop.rs` 在发布候选前自动按 `idx.to_string()` 补齐 `sdpMid`。</li>
+    </ul>
+
+    <!-- ==================== 8. SFU 媒体流水线与 MCU 混流 ==================== -->
+    <h2 id="sec-sfu-pipeline">8. SFU 媒体流水线（<code>RoomMediaPipeline</code>）与实时 MCU 混流原理</h2>
+    <ul>
+      <li><strong>GCC / TWCC 拥塞控制（<code>crates/qm-sfu/src/bwe.rs</code>）</strong>：综合 Transport-Wide CC 包到达时间差梯度（排队延迟增长检测）与 RTCP Receiver Report 丢包率（`&lt; 2%` 乘性增、`2%~10%` 保持、`&gt; 10%` 按 `1 - 0.5 * loss` 乘性减），实时计算每个下行订阅者的目标可用带宽 `target_bitrate_bps`。</li>
+      <li><strong>Simulcast 三层优选与 Dynacast 动态停推（<code>crates/qm-sfu/src/simulcast.rs</code>）</strong>：上行发布 `q`（360p ~150kbps）、`h`（720p ~600kbps）、`f`（1080p ~1.8Mbps）三层空间流；SFU 根据下行 BWE 带宽与客户端订阅窗口大小毫秒级无损切换转发层。当某空间层没有任何下行订阅者时，触发 `Dynacast` 通知发送端暂停编码该层，最高节省 90% 上行带宽。</li>
+      <li><strong>E2EE 帧级端到端加密透传（<code>crates/qm-sfu/src/e2ee.rs</code>）</strong>：客户端通过 WebRTC Insertable Streams 使用共享密钥对媒体帧载荷执行 AES-GCM 加密，仅保留明文 RTP 头与未加密帧头标识；SFU 校验头部合法性后零解密直接转发密文，即使 SFU 服务器内存被攻破也无法窥探音视频内容。</li>
+      <li><strong>实时 MCU 硬件/软件自适应混流（<code>crates/qm-media/src/mcu.rs</code>）</strong>：针对低算力 IoT 终端、SIP 传统话机或单流直播推流场景，`McuMixer` 调用本地 `ffmpeg` 滤镜图（视频 `xstack` 动态九宫格拼图 + 音频 `amix` 多路混音），自动探测硬件编码器（NVENC / QSV / AMF / VideoToolbox，回退 `libx264 ultrafast zerolatency`），输出单路复合音视频流。</li>
+    </ul>
+
+    <!-- ==================== 9. NATS 分布式集群与跨区级联 ==================== -->
+    <h2 id="sec-cluster">9. NATS 分布式集群调度与跨区 SFU 级联防环原理</h2>
+    <ul>
+      <li><strong>最低负载调度算法（<code>crates/qm-cluster/src/cluster.rs</code>）</strong>：所有 `NodeRole::Full` 且未超 `max_rooms_per_node` 的健康节点每 `heartbeat_secs`（5s）广播自身房间数与流负载，调度器为新房间确定性选择负载比最低的节点。</li>
+      <li><strong>10 秒故障自动迁移</strong>：一旦某节点连续 `unhealthy_misses`（2 次 = 10s）未刷新心跳，集群将其标记为失联，筛除故障节点后将其名下活跃房间重新指派至存活的最低负载节点，并通过 NATS 广播迁移事件通知客户端执行 `ICE Restart` 无缝重连。</li>
+      <li><strong>跨地域 SFU 级联路由（<code>crates/qm-cluster/src/cascade.rs::CascadeRouter</code>）</strong>：多数据中心部署时，基于节点间实测 RTT 矩阵构建最小延迟转发边，并维护已访问节点集合执行严格的无环路（Loop-Free）校验，支持万人大会跨区就近接入。</li>
+    </ul>
+
+    <!-- ==================== 10. QuickRelay 协同调度 ==================== -->
+    <h2 id="sec-quickrelay">10. 与 QuickRelay 多实例动态穿透联动原理</h2>
+    <p>在 <code>crates/qm-signaling/src/ice_dispatch.rs</code> 中，QuickMeet 原生感知多台 Share-Nothing 架构的 <code>QuickRelay</code> TURN 实例：</p>
+    <ol>
+      <li><strong>健康与排空过滤</strong>：轮询各 QuickRelay 实例控制面的 <code>GET /readyz</code>（返回 `503` 表示正在优雅排空 `Draining`，立即剔除）与 <code>GET /metrics</code>；</li>
+      <li><strong>最低分配率排序（<code>select_best_nodes</code>）</strong>：计算每台实例的 `load_ratio = active_allocations / max_allocations`，优先下发最空闲的 TURN 节点 URL；</li>
+      <li><strong>零数据库共享密钥签发（<code>issue_ephemeral_turn_cred</code>）</strong>：遵循 coturn REST API 标准，生成 `username = "{now + ttl}:{user_id}"`，计算 `credential = Base64(HMAC-SHA1(static_auth_secret, username))`，连同最优 `stun:` / `turn:` 列表在入房信令响应中一次性下发给客户端。</li>
+    </ol>
+
+    <!-- ==================== 11. AI 视觉与 Web 客户端架构 ==================== -->
+    <h2 id="sec-ai-web">11. 机器视觉旁路、本地大模型与对标 Jitsi Meet 的 Web 架构</h2>
+    <ul>
+      <li><strong>零重编码机器视觉叠加（<code>qm-media::ai_vision</code> + <code>web/sdk/cv-overlay.js</code>）</strong>：服务端 `KeyframeSampler` 按可配置帧间隔从视频轨旁路抽取关键帧送入内网推理引擎（YOLOv8 / ONNX / VLM），产出的归一化目标边界框 `VisionFrameResult`（`x, y, w, h, label, conf, alert`）通过 WebRTC `RTCDataChannel` 毫秒级推送至前端，由覆盖在 `&lt;video&gt;` 之上的透明 `&lt;canvas&gt;` 实时绘制检测框，<strong>完全省去服务端视频解码再编码的算力开销与画质损失</strong>。</li>
+      <li><strong>零服务端 CPU 离线虚拟背景（<code>web/sdk/virtual-bg.js</code>）</strong>：在客户端浏览器内使用三层离屏 Canvas（Alpha 人像掩码层 → `destination-in` 清晰前景人物抠图 → `ctx.filter = 'blur(12px)'` 或自定义背景合成），通过 `outCanvas.captureStream(30)` + `RTCRtpSender.replaceTrack()` 热替换上行视频轨，且支持随时插入本地 MediaPipe / ONNX MODNet 分割模型。</li>
+      <li><strong>HTTP 非安全源优雅降级架构（<code>web/room/index.html</code> &amp; <code>web/interop/index.html</code>）</strong>：针对企业内网或云服务器直接用 `http://&lt;IP&gt;:8083` 明文访问时浏览器禁用 `navigator.mediaDevices` 的限制，前端自动检测并无缝切换为 `Canvas 30fps + WebAudio AudioContext` 合成媒体流送入浏览器原生 VP8/H.264/Opus 编码器，确保在无 HTTPS 证书、无物理摄像头环境下依然能 100% 跑通完整的 WebRTC 音视频编解码与会议协作全流程。</li>
+    </ul>
+  </main>
+</div>
 </body>
 </html>
