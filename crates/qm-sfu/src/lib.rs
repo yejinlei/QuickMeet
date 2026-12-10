@@ -13,6 +13,7 @@ pub mod capacity;
 pub mod bwe;
 pub mod e2ee;
 pub mod forwarding;
+pub mod pipeline;
 pub mod simulcast;
 pub mod hwaccel;
 pub mod ice;

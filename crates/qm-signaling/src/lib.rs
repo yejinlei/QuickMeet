@@ -28,6 +28,7 @@
 //! hyper / tokio 只被 [`SignalHttp`] / [`start`] 用到；路由核心（[`SignalRouter::route`]）
 //! 不触碰它们，因此单测可以完全离线断言路由逻辑。
 
+pub mod audit;
 pub mod auth;
 pub mod ice_dispatch;
 pub mod ice_gateway;
