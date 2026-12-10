@@ -8,6 +8,7 @@
 //! * [`crate::peer_connection`] —— webrtc-rs 0.17.1 双端 PeerConnection 互连验证（验收标准 2）
 
 pub mod bitstream;
+pub mod ai_vision;
 pub mod codec;
 pub mod egress;
 pub mod mcu;
