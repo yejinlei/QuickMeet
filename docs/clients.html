@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QuickMeet 全平台客户端指南</title>
+<style>
+  :root { --bg:#070d1a; --surface:#0f172a; --card:#162033; --text:#e2e8f0; --muted:#94a3b8; --accent:#34d399; --border:#1e293b; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  body { background:var(--bg); color:var(--text); line-height:1.75; }
+  nav { display:flex; justify-content:space-between; align-items:center; max-width:980px; margin:0 auto; padding:20px 24px; border-bottom:1px solid var(--border); }
+  nav a { color:var(--muted); text-decoration:none; margin-left:18px; font-size:14px; }
+  nav a:hover, nav a.active { color:var(--accent); font-weight:600; }
+  main { max-width:980px; margin:0 auto; padding:40px 24px 80px; }
+  h1 { font-size:34px; margin-bottom:10px; }
+  .lead { color:var(--muted); margin-bottom:28px; }
+  h2 { font-size:22px; color:var(--accent); margin:34px 0 12px; padding-bottom:6px; border-bottom:1px solid var(--border); }
+  p, li { color:#cbd5e1; margin-bottom:10px; }
+  ul { padding-left:22px; }
+  pre { background:#020617; border:1px solid var(--border); border-radius:10px; padding:15px; overflow:auto; margin:10px 0 18px; font-size:13px; color:#e2e8f0; }
+  code { background:#1e293b; padding:2px 6px; border-radius:4px; font-size:13px; }
+  pre code { background:none; padding:0; }
+  table { width:100%; border-collapse:collapse; margin:14px 0 22px; font-size:14px; }
+  th, td { border:1px solid var(--border); padding:10px 12px; text-align:left; }
+  th { background:var(--card); color:var(--accent); }
+</style>
+</head>
+<body>
+<nav>
+  <a href="index.html" style="margin-left:0;font-weight:800;color:#34d399;font-size:18px;">QuickMeet</a>
+  <div>
+    <a href="index.html">主页</a>
+    <a href="demo.html">测试 Demo</a>
+    <a class="active" href="clients.html">客户端指南</a>
+    <a href="user-manual.html">用户手册</a>
+    <a href="architecture-manual.html">架构手册</a>
+  </div>
+</nav>
+<main>
+  <h1>QuickMeet 全平台客户端介绍与使用指南</h1>
+  <p class="lead">覆盖 Web、Windows/macOS/Linux 桌面端、Flutter 跨平台移动端、原生 Android/iOS 与 Rust CLI，统一对接 QuickMeet 信令与 QuickRelay STUN/TURN 穿透。</p>
+
+  <h2>1. 全平台客户端矩阵</h2>
+  <table>
+    <thead><tr><th>端类型</th><th>仓库路径</th><th>技术栈</th><th>核心特性</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Web 会议室 &amp; SDK</strong></td><td><code>web/room/index.html</code><br><code>web/sdk/quickmeet-sdk.js</code></td><td>原生 ES Module + WebRTC</td><td>零构建、音视频/屏幕共享、Simulcast、E2EE、自动 ICE Restart</td></tr>
+      <tr><td><strong>桌面端</strong></td><td><code>clients/desktop-tauri/</code></td><td>Tauri v2 + Rust</td><td>直接封装 <code>web/room</code> 为 Win/macOS/Linux 原生安装包</td></tr>
+      <tr><td><strong>Flutter 移动端</strong></td><td><code>clients/mobile-flutter/</code></td><td>Flutter + <code>flutter_webrtc</code></td><td>双 <code>RTCVideoView</code> 渲染、WSS 信令、QuickRelay 穿透与自动重连</td></tr>
+      <tr><td><strong>原生 Android SDK</strong></td><td><code>clients/android-kotlin/</code></td><td>Kotlin</td><td>封装 <code>join/offer/candidate</code> 信令、QuickRelay 配置与 ICE Restart</td></tr>
+      <tr><td><strong>原生 iOS SDK</strong></td><td><code>clients/ios-swift/</code></td><td>Swift</td><td>基于 <code>URLSessionWebSocketTask</code> 实时信令与 QuickRelay 接入</td></tr>
+      <tr><td><strong>Rust 原生 CLI</strong></td><td><code>demos/qm-demo/</code></td><td>Rust + <code>webrtc-rs</code></td><td>无头压力测试、信令、集群与 QuickRelay 实测联调</td></tr>
+    </tbody>
+  </table>
+
+  <h2>2. Web 会议室与 JS SDK 使用</h2>
+  <pre><code>import { QuickMeetClient } from './web/sdk/quickmeet-sdk.js';
+
+const client = new QuickMeetClient({
+  signalingUrl: 'ws://192.168.0.10:8081/ws',
+  roomId: 'demo-room',
+  userId: 'alice',
+  iceServers: [{ urls: ['turn:192.168.0.10:3478?transport=udp'], username: 'alice', credential: 'pass' }],
+  forceRelay: false,
+  onTrack: (ev) => { remoteVideo.srcObject = ev.streams[0]; },
+});
+const pc = client.createPeerConnection();</code></pre>
+
+  <h2>3. 桌面端（Tauri v2）打包运行</h2>
+  <pre><code>cd clients/desktop-tauri
+npm install
+npm run dev     # 本地调试
+npm run build   # 构建 Windows(.exe/.msi) / macOS(.dmg) / Linux(.AppImage)</code></pre>
+
+  <h2>4. Flutter 移动端（iOS / Android）运行</h2>
+  <pre><code>cd clients/mobile-flutter
+flutter pub get
+flutter run     # 启动真机/模拟器会议室 Demo</code></pre>
+
+  <h2>5. 原生 Android (Kotlin) / iOS (Swift) 集成</h2>
+  <ul>
+    <li><strong>Android</strong>：将 <code>clients/android-kotlin/QuickMeetAndroidClient.kt</code> 引入工程，配合 <code>stream-webrtc-android</code> 与 <code>okhttp3</code> 即可接入 QuickMeet 信令与 QuickRelay。</li>
+    <li><strong>iOS</strong>：将 <code>clients/ios-swift/QuickMeetIOSClient.swift</code> 引入 Xcode 工程，调用 <code>connectSignaling</code> 与 <code>WebRTC.framework</code> 联动。</li>
+  </ul>
+</main>
+</body>
+</html>
