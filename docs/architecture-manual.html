@@ -64,7 +64,7 @@
   <ul>
     <li><strong>最低负载选路（<code>ice_dispatch::select_best_nodes</code>）</strong>：自动过滤 <code>/readyz</code> 为 503（Draining）或满载的 QuickRelay 实例，按 <code>active_allocations / max_allocations</code> 挑选最优节点。</li>
     <li><strong>临时凭证签发（<code>ice_dispatch::issue_ephemeral_turn_cred</code>）</strong>：使用共享 <code>static-auth-secret</code> 动态生成 <code>&lt;expiry&gt;:&lt;user&gt;</code> + <code>base64(HMAC-SHA1)</code> 凭证，客户端直连 QuickRelay，无需经过单点 L4 代理。</li>
-    <li><strong>商用级进阶能力</strong>：<code>qm-sfu::bwe</code>（GCC/TWCC 拥塞控制自动驱动 Simulcast 升降层）、<code>qm-media::egress</code>（<code>ffmpeg</code> 录制 + 本地硅基流动 AI 纪要）、<code>qm-cluster::cascade</code>（跨地域 SFU 级联防环路由）与开箱即用 <code>web/room/index.html</code> 会议室 UI。</li>
+    <li><strong>商用级进阶能力</strong>：<code>qm-sfu::pipeline</code>（<code>RoomMediaPipeline</code> 串联 GCC/TWCC 带宽估计 + Simulcast/Dynacast + E2EE 密文帧校验）、<code>qm-signaling::audit</code>（会议历史与权限审计）、<code>qm-media::egress</code>（<code>ffmpeg</code> 录制 + 本地硅基流动 AI 纪要）、<code>qm-cluster::cascade</code>（跨地域 SFU 级联防环路由）以及 Web/Flutter 多端 SDK。</li>
   </ul>
 </main>
 </body>

@@ -68,6 +68,12 @@ docker-compose ps</code></pre>
   <pre><code># 启动 QuickRelay 后运行 QuickMeet webrtc-rs 联调测试
 QM_TEST_STUN_URL=stun:127.0.0.1:13478 \
   cargo test -p qm-media --features webrtc --test quickrelay_interop -- --nocapture</code></pre>
+
+  <h2>5. 客户端与多端接入</h2>
+  <ul>
+    <li><strong>Web 会议室 UI</strong>：打开 <code>web/room/index.html</code>（基于 <code>web/sdk/quickmeet-sdk.js</code>，支持屏幕共享、Simulcast 清晰度切换与自动 ICE Restart）。</li>
+    <li><strong>移动端 Flutter/Dart SDK</strong>：复用 <code>mobile/quickmeet_mobile_sdk.dart</code>，与 Web 端共享同一套 WSS 信令与 QuickRelay 穿透配置。</li>
+  </ul>
 </main>
 </body>
 </html>
