@@ -71,18 +71,24 @@
 </section>
 
 <section class="section">
-  <h2>核心文档</h2>
+  <h2>核心文档与在线演示</h2>
   <div class="manuals">
+    <a class="manual-card" href="demo.html">
+      <div class="tag">Interactive Demo</div>
+      <h3>在线测试 Demo</h3>
+      <p>无需摄像头即可自动生成 30fps 合成视频流，在浏览器内建立真实双端 WebRTC 连接（支持接入 QuickRelay STUN/TURN）并实时展示帧率与丢包统计。</p>
+      <span class="go">打开测试 Demo →</span>
+    </a>
     <a class="manual-card" href="user-manual.html">
       <div class="tag">User Manual</div>
       <h3>用户手册</h3>
-      <p>涵盖快速构建、信令与集群模式启动、<code>config/default.toml</code> 与 <code>[ice]</code> 对接 QuickRelay 配置、浏览器互通验证及 3 节点 NATS 集群 Docker Compose 部署。</p>
+      <p>涵盖快速构建、信令与集群模式、<code>[ice]</code> 对接 QuickRelay 配置、3 节点 NATS Docker Compose 部署，以及 Web/Tauri/Flutter/Android/iOS 全平台客户端接入。</p>
       <span class="go">进入用户手册 →</span>
     </a>
     <a class="manual-card" href="architecture-manual.html">
       <div class="tag">Architecture Manual</div>
       <h3>架构手册</h3>
-      <p>详解 6-Crate 模块划分、SFU 媒体路由与 NACK/FEC 机制、NATS 房间状态同步与故障迁移，以及 <code>qm-signaling</code> 动态签发 QuickRelay Ephemeral 凭证的负载均衡架构。</p>
+      <p>详解 6-Crate 模块划分、<code>RoomMediaPipeline</code>（GCC + Simulcast/Dynacast + E2EE）、NATS 集群与跨区 SFU 级联、Egress/AI 及 QuickRelay 动态调度架构。</p>
       <span class="go">进入架构手册 →</span>
     </a>
   </div>
