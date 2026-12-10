@@ -5,24 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>QuickMeet 用户手册</title>
 <style>
-  :root { --bg:#070d1a; --surface:#0f172a; --card:#162033; --text:#e2e8f0; --muted:#94a3b8; --accent:#34d399; --border:#1e293b; }
+  :root { --bg:#070d1a; --surface:#0f172a; --card:#162033; --text:#e2e8f0; --muted:#94a3b8; --accent:#34d399; --accent2:#38bdf8; --border:#1e293b; }
   * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
   body { background:var(--bg); color:var(--text); line-height:1.75; }
-  nav { display:flex; justify-content:space-between; align-items:center; max-width:960px; margin:0 auto; padding:20px 24px; border-bottom:1px solid var(--border); }
+  nav { display:flex; justify-content:space-between; align-items:center; max-width:980px; margin:0 auto; padding:20px 24px; border-bottom:1px solid var(--border); }
   nav a { color:var(--muted); text-decoration:none; margin-left:20px; font-size:14px; }
   nav a:hover, nav a.active { color:var(--accent); font-weight:600; }
-  main { max-width:960px; margin:0 auto; padding:40px 24px 80px; }
+  main { max-width:980px; margin:0 auto; padding:40px 24px 80px; }
   h1 { font-size:34px; margin-bottom:10px; }
   .lead { color:var(--muted); margin-bottom:32px; }
-  h2 { font-size:22px; color:var(--accent); margin:36px 0 14px; padding-bottom:6px; border-bottom:1px solid var(--border); }
+  h2 { font-size:22px; color:var(--accent); margin:38px 0 14px; padding-bottom:6px; border-bottom:1px solid var(--border); }
+  h3 { font-size:17px; color:#f8fafc; margin:22px 0 10px; }
   p, li { color:#cbd5e1; margin-bottom:10px; }
-  ul { padding-left:22px; }
+  ul, ol { padding-left:22px; margin-bottom:14px; }
   pre { background:#020617; border:1px solid var(--border); border-radius:10px; padding:16px; overflow:auto; margin:12px 0 20px; font-size:13px; color:#e2e8f0; }
   code { background:#1e293b; padding:2px 6px; border-radius:4px; font-size:13px; }
   pre code { background:none; padding:0; }
   table { width:100%; border-collapse:collapse; margin:14px 0 22px; font-size:14px; }
-  th, td { border:1px solid var(--border); padding:10px 12px; text-align:left; }
+  th, td { border:1px solid var(--border); padding:10px 12px; text-align:left; vertical-align:top; }
   th { background:var(--card); color:var(--accent); }
+  .tip { background:rgba(52,211,153,.08); border-left:4px solid var(--accent); border-radius:8px; padding:12px 16px; margin:14px 0 20px; font-size:14px; color:#d1fae5; }
   .scenarios { display:grid; grid-template-columns:1fr; gap:16px; margin-top:16px; }
   .sc-card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:18px 20px; }
   .sc-card h3 { margin:0 0 8px; color:var(--accent); font-size:17px; }
@@ -43,48 +45,153 @@
 </nav>
 <main>
   <h1>QuickMeet 用户手册</h1>
-  <p class="lead">私有化构建、信令与集群部署、QuickRelay STUN/TURN 联调与回归测试指南。</p>
+  <p class="lead">涵盖预编译包与源码启动、4 种运行模式、对接 QuickRelay STUN/TURN 穿透全流程、NATS 集群部署与典型业务场景指南。</p>
 
-  <h2>1. 快速开始</h2>
-  <pre><code># 1. 编译 Release（零外部 C 工具链依赖）
+  <h2>1. 快速开始（获取、编译与 4 种运行模式）</h2>
+
+  <h3>1.1 获取或编译二进制</h3>
+  <p>你可以直接从 <a href="https://github.com/yejinlei/QuickMeet/releases" target="_blank" style="color:var(--accent);">GitHub Releases</a> 下载对应系统（Linux / Windows / macOS）的预编译包（已默认开启 <code>webrtc</code> 完整特性），或从源码构建：</p>
+  <pre><code># 方式 A：完整编译（推荐，包含 webrtc-rs 真实浏览器互通、信令与集群能力）
+cargo build --release -p qm-demo --features webrtc
+
+# 方式 B：最小构建（零外部 C 工具链依赖，适合离线环境快速验证核心编解码与信令）
 cargo build --release
 
-# 2. 启动信令服务
-QM_NETWORK_BIND_HOST=127.0.0.1 ./target/release/qm-demo --signal --bind 127.0.0.1
-
-# 3. 启动 NATS 集群模式
-./target/release/qm-demo --cluster
-
-# 4. 运行全量回归测试
+# 运行全量自动化回归测试（260+ 用例）
 cargo test --workspace</code></pre>
 
-  <h2>2. 对接 QuickRelay STUN/TURN 配置（config/default.toml）</h2>
+  <h3>1.2 四种运行模式详解</h3>
+  <p>QuickMeet 默认绑定内网地址 <code>192.168.0.10</code>（只放行 <code>192.168.0.0/24</code> 网段）。若本机没有该网段网卡，请通过 <code>--bind 127.0.0.1</code> 或环境变量 <code>QM_NETWORK_BIND_HOST=127.0.0.1</code> 覆盖监听地址：</p>
+  <table>
+    <thead><tr><th>运行模式</th><th>启动命令示例</th><th>作用与前置条件</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><strong>① 编解码自检模式</strong></td>
+        <td><code>./target/release/qm-demo --frames 20 --json-report</code></td>
+        <td>默认模式（不带长跑参数）：执行 VP8 / H.264 / Opus 打包解包与 CRC 校验，报告落盘至 <code>./data/meetings/</code> 后退出。</td>
+      </tr>
+      <tr>
+        <td><strong>② 信令服务模式</strong></td>
+        <td><code>./target/release/qm-demo --signal --bind 127.0.0.1</code></td>
+        <td>启动 HTTP/WebSocket 信令与房间管理服务（默认端口 <code>8081</code>），可通过 <code>curl http://127.0.0.1:8081/healthz</code> 探活。</td>
+      </tr>
+      <tr>
+        <td><strong>③ 浏览器互通模式</strong></td>
+        <td><code>./target/release/qm-demo --bind 127.0.0.1 --interop --room vp8 --stream camera</code></td>
+        <td>需开启 <code>--features webrtc</code>（Release 预编译包已内置）：启动真实 SFU <code>PeerConnection</code>，等待浏览器或客户端接入收发音视频（加 <code>--h264</code> 切换 H.264）。</td>
+      </tr>
+      <tr>
+        <td><strong>④ NATS 集群节点模式</strong></td>
+        <td><code>QM_CLUSTER_SERVER=127.0.0.1 QM_CLUSTER_NODE_ID=node-1 QM_CLUSTER_ADVERTISED_ADDR=192.168.0.10:8080 ./target/release/qm-demo --cluster --bind 0.0.0.0</code></td>
+        <td><strong>前置条件</strong>：必须先启动 NATS 服务（默认 <code>127.0.0.1:4222</code>，如 <code>nats-server -p 4222</code>）。每个媒体节点需设置唯一的 <code>node_id</code> 与对外通告地址 <code>advertised_addr</code>，自动完成心跳注册、最低负载调度与 10 秒故障迁移。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="tip">
+    <strong>配置覆盖优先级（后者覆盖前者）</strong>：① <code>config/default.toml</code> → ② <code>config/local.json</code>（可选现场覆盖）→ ③ 环境变量 <code>QM_&lt;SECTION&gt;_&lt;FIELD&gt;</code>（仅按<strong>第一个下划线</strong>分层，例如 <code>QM_MEDIA_SIGNALING_PORT=8081</code> 对应 <code>media.signaling_port</code>；拼错字段名会直接报错拒绝启动，防止配置静默失效）。
+  </div>
+
+  <h2>2. 对接 QuickRelay STUN/TURN 穿透配置详解</h2>
+  <p>在同一局域网同网段内，QuickMeet 默认无需 STUN/TURN（直接使用 <code>host</code> 候选直连）；当<strong>跨网段、跨分支机构 NAT、居家办公或受严格企业防火墙阻隔</strong>时，需配套部署 <a href="https://yejinlei.github.io/QuickRelay/" target="_blank" style="color:var(--accent);">QuickRelay</a> 提供 STUN 打洞与 TURN 中继兜底。</p>
+
+  <h3>2.1 第一步：启动 QuickRelay 服务端</h3>
+  <p>在双方网络均可访问的内网边界或公网主机（假设 IP 为 <code>192.168.0.10</code>）配置并启动 QuickRelay：</p>
+  <pre><code># QuickRelay 配置文件 config.toml 关键项
+[server]
+instance_id = "quickrelay-1"
+listening_ip = ["0.0.0.0"]
+listening_port = 3478              # STUN/TURN 监听端口
+
+[turn]
+relay_ip = "192.168.0.10"          # 重要：必须填客户端与 SFU 都能路由到的真实本机 IP（勿在跨机联调时填 127.0.0.1）
+min_port = 49152
+max_port = 57000
+
+[auth]
+realm = "quickrelay"
+users = ["alice:pass123"]          # 模式 A：静态账号密码（适合快速联调）
+static_auth_secret = "my-secret"   # 模式 B：与 QuickMeet 信令共享密钥，签发临时凭证（生产推荐）</code></pre>
+  <pre><code># 启动 QuickRelay（同时在 http://127.0.0.1:9090/admin 提供可视化管理台）
+./quickrelay --config config.toml</code></pre>
+
+  <h3>2.2 第二步：配置 QuickMeet 的 [ice] 段（config/default.toml）</h3>
+  <p>在 QuickMeet 的 <code>config/default.toml</code>（或 <code>config/local.json</code>）中填写与上面 QuickRelay 一一对应的连接信息：</p>
   <pre><code>[ice]
+# 1. STUN 地址：用于获取 NAT 映射后的反射地址（srflx 候选），实现 P2P/SFU 直连打洞
 stun_urls = ["stun:192.168.0.10:3478"]
+
+# 2. TURN 中继地址：当对称 NAT 打洞失败或防火墙封锁时，由 QuickRelay 转发加密音视频包（relay 候选）
+#    - 标准 UDP 中继：turn:192.168.0.10:3478?transport=udp
+#    - 防火墙禁 UDP 时走 TCP：turn:192.168.0.10:3478?transport=tcp
+#    - 严格 443 端口 TLS 穿透：turns:192.168.0.10:443?transport=tcp
 turn_urls = ["turn:192.168.0.10:3478?transport=udp"]
+
+# 3. TURN 鉴权凭证（对应 QuickRelay [auth] 中的 users 静态账户，或动态签发的临时凭证）
 turn_username = "alice"
 turn_credential = "pass123"
+
+# 4. 是否强制只走 TURN 中继（对应 WebRTC iceTransportPolicy = "relay"）
+#    - false（生产默认）：优先走局域网直连/STUN 打洞，打不通时自动降级到 QuickRelay 中继，成本最低
+#    - true（测试/强隔离）：屏蔽本机直连地址，强制 100% 流量经 QuickRelay 中继（适合验证中继链路或隐藏真实 IP）
 force_relay = false</code></pre>
 
-  <h2>3. 3 节点 NATS 集群 Docker Compose 部署</h2>
-  <pre><code># 兼容 docker-compose 1.29.2（内置 1 NATS + 3 媒体节点 + 1 信令）
-docker-compose up -d --build
-docker-compose ps</code></pre>
+  <h3>2.3 [ice] 配置项与环境变量速查表</h3>
+  <table>
+    <thead><tr><th>配置键</th><th>类型</th><th>环境变量覆盖示例</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td><code>ice.stun_urls</code></td><td>数组</td><td><code>QM_ICE_STUN_URLS='["stun:192.168.0.10:3478"]'</code></td><td>支持同时填多个 QuickRelay 实例地址做客户端高可用冗余</td></tr>
+      <tr><td><code>ice.turn_urls</code></td><td>数组</td><td><code>QM_ICE_TURN_URLS='["turn:192.168.0.10:3478?transport=udp"]'</code></td><td>可同时配置 UDP、TCP、TLS 多条路径，WebRTC ICE 会自动择优连通</td></tr>
+      <tr><td><code>ice.turn_username</code></td><td>字符串</td><td><code>QM_ICE_TURN_USERNAME=alice</code></td><td>留空则仅启用 STUN 打洞、不启用 TURN 鉴权</td></tr>
+      <tr><td><code>ice.turn_credential</code></td><td>字符串</td><td><code>QM_ICE_TURN_CREDENTIAL=pass123</code></td><td>静态密码或基于 <code>static_auth_secret</code> 计算出的 HMAC-SHA1 Base64 密钥</td></tr>
+      <tr><td><code>ice.force_relay</code></td><td>布尔值</td><td><code>QM_ICE_FORCE_RELAY=true</code></td><td><code>true</code> 时强制所有音视频流必须经过 QuickRelay 中继转发</td></tr>
+    </tbody>
+  </table>
 
-  <h2>4. 与 QuickRelay 端到端联调验证</h2>
-  <pre><code># 启动 QuickRelay 后运行 QuickMeet webrtc-rs 联调测试
-QM_TEST_STUN_URL=stun:127.0.0.1:13478 \
+  <h3>2.4 生产环境推荐：多实例动态选路 + 临时凭证下发</h3>
+  <p>在生产多实例部署中，无需在客户端硬编码静态密码。<code>qm-signaling::ice_dispatch</code> 模块会自动完成以下闭环：</p>
+  <ol>
+    <li><strong>健康与负载感知</strong>：信令服务定期检查各 QuickRelay 节点的 <code>/readyz</code>（过滤处于排空 <code>503</code> 状态的节点）与 <code>/metrics</code>（读取 <code>quickrelay_active_allocations</code>），自动选出负载率最低的 1～2 台实例。</li>
+    <li><strong>动态签发短期凭证</strong>：调用 <code>issue_ephemeral_turn_cred(user, shared_secret, ttl, now)</code> 生成带过期时间的用户名（如 <code>1700003600:alice</code>）与 <code>HMAC-SHA1</code> 签名密码，通过信令在用户入会时下发至前端 <code>RTCPeerConnection({ iceServers })</code>，密码过期自动失效，安全免运维。</li>
+  </ol>
+
+  <h3>2.5 第三步：验证穿透与中继是否生效</h3>
+  <ul>
+    <li><strong>方法一（自动化联调命令）</strong>：启动 QuickRelay 后执行内置的 <code>webrtc-rs</code> 双端真实握手测试：
+      <pre><code>QM_TEST_STUN_URL=stun:127.0.0.1:3478 \
   cargo test -p qm-media --features webrtc --test quickrelay_interop -- --nocapture</code></pre>
+    </li>
+    <li><strong>方法二（查看 QuickRelay 管理控制台）</strong>：将 <code>force_relay = true</code>（或在 Web 会议室连接后），打开 <code>http://127.0.0.1:9090/admin</code>，可实时看到 <strong>活跃 Allocation</strong> 计数增加，且 <strong>转发包数 (C2P / P2C)</strong> 与转发字节持续跳动。</li>
+    <li><strong>方法三（浏览器 WebRTC 诊断）</strong>：在 Chrome 打开 <code>chrome://webrtc-internals</code>，查看活跃连接对（Active Candidate Pair），若显示 <code>srflx</code> 说明 QuickRelay STUN 打洞生效，显示 <code>relay</code> 说明正在通过 QuickRelay TURN 中继音视频。</li>
+  </ul>
 
-  <h2>5. 客户端与多端接入（全平台矩阵）</h2>
+  <h2>3. 3 节点 NATS 集群 Docker Compose 一键部署</h2>
+  <p>仓库根目录的 <code>docker-compose.yml</code> 内置了 <strong>1 个 NATS 协调节点 + 3 个 SFU 媒体节点 + 1 个独立信令节点</strong>（兼容 <code>docker-compose 1.29.2</code> 及新版 Docker Compose）：</p>
+  <pre><code># 一键构建并后台启动 3 节点集群
+docker-compose up -d --build
+
+# 查看所有节点状态与集群调度日志
+docker-compose ps
+docker-compose logs -f qm-media
+
+# 横向扩容只收流旁听分发节点（放大单场万人大会直播容量，不参与主会场调度）
+docker-compose run --rm -d --name qm-listener-1 \
+  -p 9080:8080 \
+  -e QM_CLUSTER_NODE_ID=listener-1 \
+  -e QM_CLUSTER_ADVERTISED_ADDR=192.168.0.20:9080 \
+  -e QM_CLUSTER_NODE_ROLE=listener \
+  qm-media-2</code></pre>
+
+  <h2>4. 客户端与多端接入（全平台矩阵）</h2>
   <ul>
     <li><strong>Web 会议室 UI</strong>：打开 <code>web/room/index.html</code>（基于 <code>web/sdk/quickmeet-sdk.js</code> 与 <code>virtual-bg.js</code>，内置群聊、举手、协作白板、离线虚拟背景、屏幕共享、Simulcast 清晰度切换与自动 ICE Restart）。</li>
     <li><strong>桌面端（Windows/macOS/Linux）</strong>：<code>clients/desktop-tauri/</code>（Tauri v2 原生桌面封装）。</li>
     <li><strong>跨平台移动端（iOS/Android）</strong>：<code>clients/mobile-flutter/</code>（Flutter + <code>flutter_webrtc</code>）。</li>
     <li><strong>原生移动端 SDK</strong>：Android Kotlin（<code>clients/android-kotlin/QuickMeetAndroidClient.kt</code>）与 iOS Swift（<code>clients/ios-swift/QuickMeetIOSClient.swift</code>）。</li>
+    <li>各端详细编译与代码接入示例见 <a href="clients.html" style="color:var(--accent);">全平台客户端指南</a>。</li>
   </ul>
 
-  <h2>6. 典型应用场景与最佳实践</h2>
+  <h2>5. 典型应用场景与最佳实践</h2>
   <div class="scenarios">
     <div class="sc-card">
       <h3>场景一：高保密政企私有化会议（E2EE 端到端加密 + 数据不出域）</h3>
