@@ -1,0 +1,134 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            ext: ""
+            archive: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            ext: ""
+            archive: tar.gz
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            ext: ".exe"
+            archive: zip
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            ext: ""
+            archive: tar.gz
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            ext: ""
+            archive: tar.gz
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build release binary (with webrtc feature)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --target "${{ matrix.target }}" -p qm-demo --features webrtc
+
+      - name: Package release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.tag }}"
+          fi
+          PKG="quickmeet-${VERSION}-${{ matrix.target }}"
+          mkdir -p "dist/${PKG}/config"
+          cp "target/${{ matrix.target }}/release/qm-demo${{ matrix.ext }}" "dist/${PKG}/"
+          cp config/default.toml config/local.json.example "dist/${PKG}/config/"
+          cp -r web "dist/${PKG}/web"
+          cp README.md docker-compose.yml "dist/${PKG}/"
+
+          cd dist
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            7z a -tzip "${PKG}.zip" "${PKG}"
+            ARCHIVE="${PKG}.zip"
+          else
+            tar -czf "${PKG}.tar.gz" "${PKG}"
+            ARCHIVE="${PKG}.tar.gz"
+          fi
+
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256"
+          else
+            shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256"
+          fi
+          rm -rf "${PKG}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.target }}
+          path: dist/*
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh artifacts/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          body: |
+            ## QuickMeet Multi-Platform Release
+
+            Private high-performance Rust WebRTC conferencing system (SFU + Real-time MCU + NATS Cluster + Jitsi-parity Collaboration + AI Vision/Copilot), tightly integrated with QuickRelay STUN/TURN.
+
+            ### Included Assets
+            - `qm-demo`: Unified QuickMeet server binary compiled with `--features webrtc` (Signaling + SFU/MCU + NATS Cluster + Browser Interop)
+            - `web/`: Ready-to-serve Web Meeting Room UI (`web/room/index.html`) and JS SDKs (`quickmeet-sdk.js`, `virtual-bg.js`, `cv-overlay.js`)
+            - `config/` & `docker-compose.yml`: Private deployment configuration templates
+
+            ### Supported Platforms
+            - **Linux x86_64** (`x86_64-unknown-linux-gnu`)
+            - **Linux ARM64** (`aarch64-unknown-linux-gnu`)
+            - **Windows x86_64** (`x86_64-pc-windows-msvc`)
+            - **macOS Apple Silicon** (`aarch64-apple-darwin`)
+            - **macOS Intel** (`x86_64-apple-darwin`)
+
+            Documentation & Live Demo: https://yejinlei.github.io/QuickMeet/
+          files: artifacts/*
