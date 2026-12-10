@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "QuickMeet Desktop",
+  "version": "0.1.0",
+  "identifier": "io.quickmeet.desktop",
+  "build": {
+    "frontendDist": "../../../web/room"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "QuickMeet 视频会议",
+        "width": 1200,
+        "height": 780,
+        "resizable": true
+      }
+    ]
+  }
+}
