@@ -30,7 +30,10 @@
 
 pub mod audit;
 pub mod auth;
+pub mod collab;
 pub mod ice_dispatch;
+pub mod sip_bridge;
+pub mod whiteboard;
 pub mod ice_gateway;
 pub mod rooms;
 pub mod ws;
