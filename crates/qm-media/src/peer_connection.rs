@@ -72,7 +72,32 @@ use webrtc::track::track_local::TrackLocal;
 pub fn default_api() -> API {
     let mut media = MediaEngine::default();
     media.register_default_codecs().expect("默认 codec 注册失败");
-    APIBuilder::new().with_media_engine(media).build()
+    let mut se = SettingEngine::default();
+    if let (Ok(min_s), Ok(max_s)) = (
+        std::env::var("QM_UDP_PORT_MIN"),
+        std::env::var("QM_UDP_PORT_MAX"),
+    ) {
+        if let (Ok(min_p), Ok(max_p)) = (min_s.trim().parse::<u16>(), max_s.trim().parse::<u16>()) {
+            if min_p > 0 && max_p >= min_p {
+                if let Ok(eph) = webrtc::ice::udp_network::EphemeralUDP::new(min_p, max_p) {
+                    se.set_udp_network(webrtc::ice::udp_network::UDPNetwork::Ephemeral(eph));
+                }
+            }
+        }
+    }
+    if let Ok(pub_ip) = std::env::var("QM_PUBLIC_IP") {
+        let ip = pub_ip.trim().to_string();
+        if !ip.is_empty() {
+            se.set_nat_1to1_ips(
+                vec![ip],
+                webrtc::ice_transport::ice_candidate_type::RTCIceCandidateType::Host,
+            );
+        }
+    }
+    APIBuilder::new()
+        .with_media_engine(media)
+        .with_setting_engine(se)
+        .build()
 }
 
 /// 与 [`default_api`] 相同，但关掉 ICE mDNS 主机名遮蔽。

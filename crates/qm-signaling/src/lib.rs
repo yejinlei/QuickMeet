@@ -148,6 +148,14 @@ impl SignalRouter {
 
     /// 分发一个请求（HTTP 无关，可在单测里直接调用）。
     pub fn route(&self, method: Method, path: &str, body: &[u8]) -> Response<String> {
+        if method == Method::GET
+            && (path == "/" || path == "/meet" || path == "/meet/" || path == "/web/room/index.html")
+        {
+            return ice_gateway::serve_meet_page();
+        }
+        if method == Method::GET && path.starts_with("/sdk/") {
+            return ice_gateway::serve_sdk_asset(&path["/sdk/".len()..]);
+        }
         if path == "/healthz" {
             return match method {
                 m if m == Method::GET => {
@@ -703,9 +711,15 @@ impl Service<Request<hyper::Body>> for SignalHttp {
                 }
             };
             let resp = inner.route(method, &path, bytes.as_ref());
+            let ct = resp
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("application/json")
+                .to_string();
             Ok(Response::builder()
                 .status(resp.status())
-                .header("content-type", "application/json")
+                .header("content-type", ct)
                 .body(hyper::Body::from(resp.into_body()))
                 .map_err(|e| Error::signaling(e.to_string()))?)
         })
@@ -734,9 +748,15 @@ async fn handle_request(
         }
     };
     let resp = router.route(method, &path, bytes.as_ref());
+    let ct = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/json")
+        .to_string();
     Ok(Response::builder()
         .status(resp.status())
-        .header("content-type", "application/json")
+        .header("content-type", ct)
         .body(hyper::Body::from(resp.into_body()))
         .map_err(|e| Error::signaling(e.to_string()))?)
 }

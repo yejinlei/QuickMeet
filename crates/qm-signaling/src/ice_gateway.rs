@@ -41,6 +41,10 @@ pub const SESSION_PREFIX: &str = "/session";
 pub const SESSION_TTL: Duration = Duration::from_secs(300);
 /// 本地静态页根目录（相对 workspace 根）。
 pub const PAGE_ROOT: &str = "web/interop/index.html";
+/// 对标 Jitsi Meet 的完整 Web 视频会议室静态页。
+pub const MEET_PAGE_ROOT: &str = "web/room/index.html";
+/// Web SDK 静态目录。
+pub const SDK_ROOT: &str = "web/sdk";
 
 /// 一次互通会话的状态。
 #[derive(Debug)]
@@ -136,6 +140,8 @@ pub struct IceGatewayState {
     bind_host: String,
     /// 监听端口（信令端口 + 2）。
     listen_port: u16,
+    /// 最近一次 HTTP 请求头 `Host` 里携带的字面 IP（用于 `--bind 0.0.0.0` 或云服务器 1:1 EIP NAT 下自动把 SFU 的 `.local` / `0.0.0.0` 候选还原成浏览器可连通的目标 IP）。
+    inferred_host_ip: Mutex<Option<IpAddr>>,
     /// 可选信令路由器：有则把 `/room/*` 转发给 [`SignalRouter`]（同一套准入校验），
     /// 没有则 `/room/*` 返回 502 —— 网关本身只负责 SDP 互换。
     router: Option<Arc<SignalRouter>>,
@@ -193,6 +199,35 @@ pub fn candidate_is_complete(v: &serde_json::Value) -> bool {
     v.get("sdpMid").is_some() && v.get("sdpMLineIndex").is_some()
 }
 
+/// 把 ICE candidate 文本里的主机字段（第 4 个 token）替换成指定字面 IP。
+pub fn replace_candidate_host(text: &str, ip: IpAddr) -> String {
+    let toks: Vec<&str> = text.split_whitespace().collect();
+    if toks.len() < 7 || !toks[0].starts_with("candidate:") {
+        return text.to_string();
+    }
+    let host = toks[4];
+    let mut rest = text;
+    let mut offset = 0usize;
+    loop {
+        let Some(pos) = rest.find(host) else {
+            return text.to_string();
+        };
+        let abs = offset + pos;
+        let before = abs == 0 || text.as_bytes()[abs - 1].is_ascii_whitespace();
+        let after = abs + host.len() >= text.len()
+            || text.as_bytes()[abs + host.len()].is_ascii_whitespace();
+        if before && after {
+            let mut out = String::with_capacity(text.len() + 16);
+            out.push_str(&text[..abs]);
+            out.push_str(&ip.to_string());
+            out.push_str(&text[abs + host.len()..]);
+            return out;
+        }
+        offset = abs + 1;
+        rest = &text[offset..];
+    }
+}
+
 /// 把 ICE candidate 文本里的 mDNS 主机名（`<uuid>.local`）换成字面 IP。
 ///
 /// `candidate:3228112346 1 udp 2113937151 <uuid>.local 59128 typ host ...`：
@@ -204,30 +239,10 @@ pub fn normalize_mdns_candidate(text: &str, ip: IpAddr) -> String {
     if toks.len() < 7 || !toks[0].starts_with("candidate:") {
         return text.to_string();
     }
-    let host = toks[4];
-    if !host.ends_with(".local") {
+    if !toks[4].ends_with(".local") {
         return text.to_string();
     }
-    // 只在被空白包围的位置替换主机名：mDNS 主机名由连字符与小写字母组成，
-    // 朴素 `find` 可能命中优先级、端口等恰好子串相同的片段。
-    // IPv6 地址不走这条路径——`host.ends_with(".local")` 已是前置条件。
-    let mut rest = text;
-    loop {
-        let Some(pos) = rest.find(host) else {
-            return text.to_string();
-        };
-        let before = pos == 0 || rest.as_bytes()[pos - 1].is_ascii_whitespace();
-        let after = pos + host.len() >= rest.len()
-            || rest.as_bytes()[pos + host.len()].is_ascii_whitespace();
-        if before && after {
-            let mut out = String::with_capacity(text.len() + 16);
-            out.push_str(&rest[..pos]);
-            out.push_str(&ip.to_string());
-            out.push_str(&rest[pos + host.len()..]);
-            return out;
-        }
-        rest = &rest[pos + 1..];
-    }
+    replace_candidate_host(text, ip)
 }
 
 impl IceGatewayState {
@@ -434,20 +449,75 @@ impl IceGatewayState {
         self.record_remote_addr(sid, addr);
     }
 
+    /// 记录浏览器 HTTP 请求头 `Host` 中的字面 IP（例如 `120.48.95.95:8083` -> `120.48.95.95`），
+    /// 供 `--bind 0.0.0.0` 或云服务器 EIP 1:1 NAT 下自动回填 SFU 的可达候选 IP。
+    pub fn note_host_header(&self, host_hdr: &str) {
+        let host_part = if let Some(rest) = host_hdr.strip_prefix('[') {
+            rest.split(']').next().unwrap_or(host_hdr)
+        } else {
+            host_hdr.split(':').next().unwrap_or(host_hdr)
+        };
+        if let Ok(ip) = host_part.trim().parse::<IpAddr>() {
+            if !ip.is_unspecified() {
+                *self.inferred_host_ip.lock() = Some(ip);
+            }
+        }
+    }
+
     /// 本会话产生的 ICE candidate 里 `.local` 主机名对应的真实字面 IP。
     ///
     /// 浏览器与 SFU 的候选都可能是 mDNS 遮蔽的 `<uuid>.local`：
     /// - 浏览器侧（Chrome）恒为 `<uuid>.local`；
-    /// - SFU 侧（webrtc-rs `QueryAndGather`）同样是 `.local`。
+    /// - SFU 侧（webrtc-rs `QueryAndGather`）同样是 `.local` 或内网网卡 IP。
     ///
     /// 浏览器侧换成它自己的真实 IP（TCP 对端地址，`note_peer_addr` 记下的）；
-    /// SFU 侧换成登记时填的绑定地址。返回 `None` 时调用方原样透传。
+    /// SFU 侧优先用显式登记的非 `0.0.0.0` 地址，若绑定了 `0.0.0.0`（unspecified），
+    /// 则自动回落到 `QM_PUBLIC_IP` 或浏览器 HTTP `Host` 头里访问网关的目标 IP。
     pub fn own_candidate_addr(&self, sid: &str) -> Option<IpAddr> {
-        let sess_addr = self.sessions.lock().get(sid).and_then(|s| s.remote_addr).map(|a| a.ip());
-        if sess_addr.is_some() {
-            return sess_addr;
+        let role = self
+            .sessions
+            .lock()
+            .get(sid)
+            .map(|s| s.role.clone())
+            .unwrap_or_default();
+        let recorded = self
+            .sessions
+            .lock()
+            .get(sid)
+            .and_then(|s| s.remote_addr)
+            .map(|a| a.ip())
+            .or_else(|| self.remote_addrs.lock().get(sid).map(|a| a.ip()));
+
+        if role == "sfu" {
+            if let Ok(pub_ip) = std::env::var("QM_PUBLIC_IP") {
+                if let Ok(ip) = pub_ip.trim().parse::<IpAddr>() {
+                    if !ip.is_unspecified() {
+                        return Some(ip);
+                    }
+                }
+            }
+            if let Some(ip) = recorded {
+                if !ip.is_unspecified() {
+                    // 若客户端通过公网 IP 访问（Host 头为公网 IP），而 SFU 登记的是私有 IP，优先用客户端访问的 Host IP
+                    if let Some(host_ip) = *self.inferred_host_ip.lock() {
+                        let rec_is_priv = match ip {
+                            IpAddr::V4(v4) => v4.is_private() || v4.is_loopback(),
+                            IpAddr::V6(v6) => v6.is_loopback(),
+                        };
+                        let host_is_pub = match host_ip {
+                            IpAddr::V4(v4) => !v4.is_private() && !v4.is_loopback() && !v4.is_unspecified(),
+                            IpAddr::V6(v6) => !v6.is_loopback() && !v6.is_unspecified(),
+                        };
+                        if rec_is_priv && host_is_pub {
+                            return Some(host_ip);
+                        }
+                    }
+                    return Some(ip);
+                }
+            }
+            return *self.inferred_host_ip.lock();
         }
-        self.remote_addrs.lock().get(sid).map(|a| a.ip())
+        recorded.filter(|ip| !ip.is_unspecified())
     }
 
     /// 取走（清空）本会话未投递的 ICE candidate —— 投递完就别再重发。
@@ -553,9 +623,19 @@ pub fn handle(state: &IceGatewayState, method: Method, path: &str, body: &[u8]) 
         };
     }
 
-    // 静态页：GET / 或 GET /interop/index.html
+    // 静态页：GET / 或 GET /interop/index.html（互通验证页）
     if method == Method::GET && (path == "/" || path == "/interop/index.html") {
         return serve_page();
+    }
+    // 完整 Web 视频会议室（对标 Jitsi Meet）：GET /meet 或 GET /room/index.html
+    if method == Method::GET
+        && (path == "/meet" || path == "/meet/" || path == "/web/room/index.html")
+    {
+        return serve_meet_page();
+    }
+    // Web SDK 模块静态托管：GET /sdk/<file>.js
+    if method == Method::GET && path.starts_with("/sdk/") {
+        return serve_sdk_asset(&path["/sdk/".len()..]);
     }
 
     let seg: Vec<&str> = path
@@ -803,10 +883,10 @@ fn rewrite_ice_submit(
     out
 }
 
-/// 把一条 ICE candidate 里的 mDNS 主机名（`<uuid>.local`）换成它的真实字面 IP。
+/// 把一条 ICE candidate 里的 mDNS 主机名（`<uuid>.local`）或云端未映射内网 IP 换成可达的真实字面 IP。
 ///
 /// `owner_sid` 是**该 candidate 的持有者**（不是调用方）：改写依据是对它自己
-/// 的 TCP 对端地址，与谁在读这条 candidate 无关。原样返回非 `.local` 候选。
+/// 的 TCP 对端地址或服务端可达地址。
 fn rewrite_mdns_for(
     state: &IceGatewayState,
     owner_sid: &str,
@@ -815,13 +895,50 @@ fn rewrite_mdns_for(
     let Some(text) = candidate.get("candidate").and_then(|t| t.as_str()) else {
         return candidate.clone();
     };
-    if !text.contains(".local") {
-        return candidate.clone();
-    }
     let Some(addr) = state.own_candidate_addr(owner_sid) else {
         return candidate.clone();
     };
-    let rewritten = normalize_mdns_candidate(text, addr);
+    let owner_role = state
+        .sessions
+        .lock()
+        .get(owner_sid)
+        .map(|s| s.role.clone())
+        .unwrap_or_default();
+
+    let rewritten = if text.contains(".local") {
+        normalize_mdns_candidate(text, addr)
+    } else if owner_role == "sfu" {
+        // 云服务器 1:1 EIP NAT 场景：webrtc-rs 本地枚举出 VPC 内网 IP（如 172.16.x.x / 10.x.x.x）或 0.0.0.0，
+        // 而公网浏览器通过 EIP（如 120.48.95.95）访问，此时把 SFU 的内网 host 候选改写为公网 EIP。
+        let toks: Vec<&str> = text.split_whitespace().collect();
+        let should_rewrite = if toks.len() >= 7 && toks[0].starts_with("candidate:") {
+            match (toks[4].parse::<IpAddr>(), addr) {
+                (Ok(cand_ip), target_ip) if cand_ip != target_ip => {
+                    let cand_unreach = cand_ip.is_unspecified()
+                        || match cand_ip {
+                            IpAddr::V4(v4) => v4.is_private() || v4.is_loopback(),
+                            IpAddr::V6(v6) => v6.is_loopback(),
+                        };
+                    let target_pub = match target_ip {
+                        IpAddr::V4(v4) => !v4.is_private() && !v4.is_loopback() && !v4.is_unspecified(),
+                        IpAddr::V6(v6) => !v6.is_loopback() && !v6.is_unspecified(),
+                    };
+                    cand_ip.is_unspecified() || (cand_unreach && target_pub)
+                }
+                _ => false,
+            }
+        } else {
+            false
+        };
+        if should_rewrite {
+            replace_candidate_host(text, addr)
+        } else {
+            text.to_string()
+        }
+    } else {
+        text.to_string()
+    };
+
     if rewritten == text {
         return candidate.clone();
     }
@@ -976,18 +1093,47 @@ fn summary(state: &IceGatewayState, sid: &str) -> Response<String> {
     )
 }
 
-/// 托管本地静态验证页；文件缺失时返回明确的 500，不假装成功。
+/// 托管本地静态验证页；磁盘存在则优先读磁盘（便于热改调试），缺失时回退到编译期内置版本，保证单二进制发布开箱即用。
 fn serve_page() -> Response<String> {
-    match std::fs::read_to_string(PAGE_ROOT) {
-        Ok(html) => Response::builder()
+    let html = std::fs::read_to_string(PAGE_ROOT)
+        .unwrap_or_else(|_| include_str!("../../../web/interop/index.html").to_string());
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "text/html; charset=utf-8")
+        .body(html)
+        .unwrap()
+}
+
+/// 托管对标 Jitsi Meet 的完整 Web 视频会议室；同样支持磁盘热覆盖 + 单二进制内置回退。
+pub fn serve_meet_page() -> Response<String> {
+    let html = std::fs::read_to_string(MEET_PAGE_ROOT)
+        .unwrap_or_else(|_| include_str!("../../../web/room/index.html").to_string());
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "text/html; charset=utf-8")
+        .body(html)
+        .unwrap()
+}
+
+/// 托管 `web/sdk/*.js` ES Module 脚本（磁盘优先 + 编译期内置回退）。
+pub fn serve_sdk_asset(name: &str) -> Response<String> {
+    if name.contains("..") || name.contains('/') || name.contains('\\') {
+        return json_err(StatusCode::BAD_REQUEST, "非法脚本路径");
+    }
+    let disk_path = format!("{SDK_ROOT}/{name}");
+    let content = std::fs::read_to_string(&disk_path).ok().or_else(|| match name {
+        "quickmeet-sdk.js" => Some(include_str!("../../../web/sdk/quickmeet-sdk.js").to_string()),
+        "virtual-bg.js" => Some(include_str!("../../../web/sdk/virtual-bg.js").to_string()),
+        "cv-overlay.js" => Some(include_str!("../../../web/sdk/cv-overlay.js").to_string()),
+        _ => None,
+    });
+    match content {
+        Some(js) => Response::builder()
             .status(StatusCode::OK)
-            .header("content-type", "text/html; charset=utf-8")
-            .body(html)
+            .header("content-type", "application/javascript; charset=utf-8")
+            .body(js)
             .unwrap(),
-        Err(e) => json_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("无法读取本地验证页 {PAGE_ROOT}：{e}（请在仓库根目录启动 ICE 网关）"),
-        ),
+        None => json_err(StatusCode::NOT_FOUND, format!("未找到 SDK 脚本：{name}")),
     }
 }
 
@@ -1065,6 +1211,9 @@ async fn handle_request(
     // 是 TCP 对端的真实地址 —— 在路由前登记，供 mDNS 候选改写使用。
     let method = req.method().clone();
     let path = req.uri().path().to_string();
+    if let Some(host_hdr) = req.headers().get("host").and_then(|v| v.to_str().ok()) {
+        state.note_host_header(host_hdr);
+    }
     state.note_peer_addr(&path, peer_addr);
     let bytes = hyper::body::to_bytes(req.into_body())
         .await
@@ -1360,6 +1509,32 @@ mod tests {
         // 非 `candidate:` 前缀的脏数据原样返回，不 panic。
         let garbage = serde_json::json!({ "candidate": "not-a-candidate" });
         assert_eq!(rewrite_ice_submit(&state, &br, garbage.clone()), garbage);
+    }
+
+    #[test]
+    fn cloud_eip_host_header_rewrites_sfu_unspecified_and_private_candidates() {
+        let state = state();
+        let br = register(&state, "vp8", "browser");
+        let sf = register(&state, "vp8", "sfu");
+        state.set_remote_addr(&sf, "0.0.0.0:0".parse().unwrap());
+        state.note_host_header("120.48.95.95:8083");
+
+        state.add_local_ice(
+            &sf,
+            serde_json::json!({
+                "candidate": "candidate:1 1 udp 2130706431 172.16.0.15 51234 typ host",
+                "sdpMid": "0",
+                "sdpMLineIndex": 0
+            }),
+        );
+        let peer = j(&get(&state, &format!("/session/{br}/peer-ice")).into_body());
+        let cand = peer["candidates"][0]["candidate"].as_str().unwrap();
+        assert!(cand.contains("120.48.95.95"), "应自动替换为浏览器访问的公网 EIP，实际：{cand}");
+        assert!(cand.contains("51234"), "UDP 端口保持不变");
+
+        // 同时验证内置 /meet 与 /sdk/quickmeet-sdk.js 路由 200 返回
+        assert_eq!(get(&state, "/meet").status(), StatusCode::OK);
+        assert_eq!(get(&state, "/sdk/quickmeet-sdk.js").status(), StatusCode::OK);
     }
 
 }

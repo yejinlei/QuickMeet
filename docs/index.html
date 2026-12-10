@@ -45,6 +45,7 @@
 <nav>
   <a class="logo" href="index.html">QuickMeet</a>
   <div class="nav-links">
+    <a href="meet.html" style="color:#34d399;font-weight:700;">Web 会议室</a>
     <a href="demo.html">测试 Demo</a>
     <a href="clients.html">客户端指南</a>
     <a href="user-manual.html">用户手册</a>
@@ -56,9 +57,10 @@
 <section class="hero">
   <span class="pill">Rust 1.75+ · webrtc-rs SFU · NATS 分布式集群 · 对接 QuickRelay</span>
   <h1>私有化极速 WebRTC 视频会议系统</h1>
-  <p class="subtitle">纯 Rust 构建的私有化音视频会议底座：内置 SFU 选择性转发、NACK/FEC 弱网恢复、房间权限与等候室、NATS 多节点集群调度，并与 QuickRelay 深度联动实现多实例 STUN/TURN 穿透。</p>
+  <p class="subtitle">纯 Rust 构建的私有化音视频会议底座：内置 SFU 选择性转发、NACK/FEC 弱网恢复、房间权限与等候室、NATS 多节点集群调度，以及对标 Jitsi Meet 的全功能企业级 Web 视频会议室。</p>
   <div class="cta">
-    <a class="btn btn-primary" href="demo.html">在线测试 Demo →</a>
+    <a class="btn btn-primary" href="meet.html">进入 Web 视频会议室 →</a>
+    <a class="btn btn-secondary" href="demo.html">联调测试 Demo</a>
     <a class="btn btn-secondary" href="user-manual.html">用户手册</a>
     <a class="btn btn-secondary" href="architecture-manual.html">架构手册</a>
   </div>
@@ -74,6 +76,12 @@
 <section class="section">
   <h2>核心文档与在线演示</h2>
   <div class="manuals">
+    <a class="manual-card" href="meet.html">
+      <div class="tag">Jitsi Meet Parity UI</div>
+      <h3>企业级 Web 视频会议室</h3>
+      <p>对标 Jitsi Meet 体验：会前设备预览大厅、宫格/演讲者主舞台切换、屏幕共享、举手与浮动表情、互动白板、实时投票、离线虚拟背景、机器视觉检测框与本地 AI 会议纪要。</p>
+      <span class="go">启动 Web 会议室 →</span>
+    </a>
     <a class="manual-card" href="demo.html">
       <div class="tag">Interactive Demo</div>
       <h3>在线测试 Demo</h3>

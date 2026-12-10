@@ -43,6 +43,7 @@
     <label>时长 <input id="dur" value="15" size="4"> s</label>
     <button id="start">开始验证</button>
     <button class="ghost" id="stop" disabled>停止</button>
+    <a href="/meet" style="background:#246fe0;color:#fff;text-decoration:none;border-radius:6px;padding:7px 13px;font-size:13px;font-weight:600;">进入完整视频会议室 (Jitsi 风格) ↗</a>
   </div>
 </header>
 <div class="banner">
@@ -307,16 +308,23 @@ async function run() {
     log(`会话 ${S.sid}`);
     S.pc = newPc();
 
-    // 2. 拉本地媒体
+    // 2. 拉本地媒体（若在非 HTTPS 公网 IP 下 navigator.mediaDevices 被浏览器禁用，或无摄像头/麦克风，自动降级为 Canvas+WebAudio 合成真实流）
     const constraints = kind === "screen"
       ? { video: { displaySurface: "monitor", frameRate: { ideal: 30 } }, audio: true }
       : kind === "mic" ? { audio: true } : { video: true, audio: true };
     let stream;
-    try {
-      stream = kind === "screen" ? await navigator.mediaDevices.getDisplayMedia(constraints)
-                                 : await navigator.mediaDevices.getUserMedia(constraints);
-    } catch (e) {
-      throw new Error(`本地媒体获取失败（授权/设备）：${e.name} ${e.message}`);
+    if (navigator.mediaDevices && (kind === "screen" ? navigator.mediaDevices.getDisplayMedia : navigator.mediaDevices.getUserMedia)) {
+      try {
+        stream = kind === "screen"
+          ? await navigator.mediaDevices.getDisplayMedia(constraints)
+          : await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (e) {
+        log(`摄像头/麦克风采集受限（${e.name}: ${e.message}），自动切换为合成音视频流继续验证`, "warn");
+        stream = createSyntheticMediaStream(kind);
+      }
+    } else {
+      log(`当前为非 HTTPS 地址（${location.origin}），浏览器禁用了 navigator.mediaDevices；已自动切换为 Canvas 30fps + WebAudio 真实编码流继续验证`, "warn");
+      stream = createSyntheticMediaStream(kind);
     }
     $("local").srcObject = stream;
     for (const t of stream.getTracks()) S.pc.addTrack(t, stream);
@@ -557,8 +565,60 @@ function waitFor(cond, ms) {
   });
 }
 
+let synthCleanup = null;
+function createSyntheticMediaStream(kind) {
+  if (synthCleanup) { try { synthCleanup(); } catch (_) {} synthCleanup = null; }
+  const tracks = [];
+  const cleanups = [];
+  if (kind !== "mic") {
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 360;
+    const ctx = canvas.getContext("2d");
+    let frame = 0;
+    const draw = () => {
+      frame++;
+      ctx.fillStyle = "#0d1117";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const x = (frame * 5) % (canvas.width - 120);
+      ctx.fillStyle = "#238636";
+      ctx.fillRect(x, 120, 120, 80);
+      ctx.fillStyle = "#58a6ff";
+      ctx.font = "bold 20px Consolas, monospace";
+      ctx.fillText("QuickMeet Synthetic WebRTC Stream", 24, 52);
+      ctx.fillStyle = "#e6edf3";
+      ctx.font = "16px Consolas, monospace";
+      ctx.fillText(`Frame #${frame} · ${new Date().toISOString().slice(11, 23)}`, 24, 86);
+    };
+    draw();
+    const timer = setInterval(draw, 33);
+    cleanups.push(() => clearInterval(timer));
+    const vStream = canvas.captureStream(30);
+    for (const t of vStream.getVideoTracks()) tracks.push(t);
+  }
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      const ac = new AudioCtx();
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.frequency.value = 440;
+      gain.gain.value = 0.04;
+      const dest = ac.createMediaStreamDestination();
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start();
+      if (ac.state === "suspended") ac.resume().catch(() => {});
+      cleanups.push(() => { try { osc.stop(); ac.close(); } catch (_) {} });
+      for (const t of dest.stream.getAudioTracks()) tracks.push(t);
+    }
+  } catch (_) {}
+  synthCleanup = () => { for (const fn of cleanups) fn(); };
+  return new MediaStream(tracks);
+}
+
 $("start").onclick = run;
-$("stop").onclick = () => { S.active = false; };
+$("stop").onclick = () => { S.active = false; if (synthCleanup) { synthCleanup(); synthCleanup = null; } };
 $("report").onclick = async () => {
   if (!S.result) return;
   const txt = JSON.stringify(S.result, null, 2);
@@ -567,10 +627,36 @@ $("report").onclick = async () => {
   a.href = URL.createObjectURL(blob);
   a.download = "quickmeet-interop.json";
   a.click();
-  await navigator.clipboard.writeText(txt).catch(() => {});
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    await navigator.clipboard.writeText(txt).catch(() => {});
+  }
 };
-$("copy").onclick = async () => { if (S.result) await navigator.clipboard.writeText(JSON.stringify(S.result, null, 2)); };
-log("页面就绪。先跑 `cargo run --features webrtc -- --interop`，网关地址与 sid 会打印在控制台。");
+$("copy").onclick = async () => {
+  if (!S.result) return;
+  const txt = JSON.stringify(S.result, null, 2);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    await navigator.clipboard.writeText(txt);
+  }
+};
+
+// 自动将网关地址填入当前浏览器访问的 origin，并自动探测服务端正在等待的 SFU 房间名（避免 --room vp8 与默认 interop 不匹配）
+(async function autoInitPage() {
+  if (location.protocol === "http:" || location.protocol === "https:") {
+    $("gateway").value = location.origin;
+    try {
+      const res = await fetch(location.origin + "/sessions");
+      const data = await res.json();
+      if (data && Array.isArray(data.sessions)) {
+        const sfuSess = data.sessions.find((s) => s.role === "sfu" && s.room);
+        if (sfuSess) {
+          $("room").value = sfuSess.room;
+          log(`已自动匹配服务端待命 SFU 房间：room=${sfuSess.room} (sid=${sfuSess.sid})`);
+        }
+      }
+    } catch (_) {}
+  }
+  log("页面就绪。点「开始验证」即可发起 WebRTC 互通（HTTP 非安全源下会自动降级为合成编码流）。");
+})();
 </script>
 </body>
 </html>

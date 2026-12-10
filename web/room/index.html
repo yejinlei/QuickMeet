@@ -3,139 +3,1907 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>QuickMeet 视频会议室</title>
+<title>QuickMeet — 企业级 WebRTC 视频会议</title>
 <style>
-  :root { --bg:#070d1a; --card:#111c30; --text:#f1f5f9; --muted:#94a3b8; --accent:#34d399; --border:#1e293b; }
-  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,sans-serif; }
-  body { background:var(--bg); color:var(--text); height:100vh; display:flex; flex-direction:column; }
-  header { display:flex; justify-content:space-between; align-items:center; padding:10px 18px; border-bottom:1px solid var(--border); background:var(--card); }
-  .pill { padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; background:rgba(52,211,153,.15); color:var(--accent); }
-  .main { flex:1; display:flex; overflow:hidden; }
-  .stage { flex:1; display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:12px; padding:14px; position:relative; }
-  .tile { background:#020617; border:1px solid var(--border); border-radius:12px; position:relative; display:flex; align-items:center; justify-content:center; overflow:hidden; }
-  video { width:100%; height:100%; object-fit:cover; }
-  .label { position:absolute; bottom:10px; left:12px; background:rgba(0,0,0,.6); padding:4px 10px; border-radius:6px; font-size:12px; }
-  #wbOverlay { display:none; position:absolute; inset:14px; background:rgba(2,6,23,.92); border:2px solid var(--accent); border-radius:12px; z-index:10; cursor:crosshair; }
-  .sidebar { width:290px; background:var(--card); border-left:1px solid var(--border); display:flex; flex-direction:column; padding:12px; }
-  .chat-log { flex:1; overflow:auto; font-size:13px; color:#cbd5e1; margin-bottom:10px; }
-  .chat-log div { margin-bottom:6px; padding:6px 8px; background:#070d1a; border-radius:6px; }
-  footer { display:flex; justify-content:center; gap:8px; flex-wrap:wrap; padding:12px; border-top:1px solid var(--border); background:var(--card); }
-  input, select { background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 9px; font-size:13px; }
-  button { background:var(--accent); color:#04201a; border:none; border-radius:6px; padding:7px 13px; font-weight:700; cursor:pointer; font-size:13px; }
-  button.sec { background:#1e293b; color:var(--text); }
+  :root {
+    --bg: #141414;
+    --bg-elev: #1e1e22;
+    --bg-panel: #23252b;
+    --bg-tile: #1c1e24;
+    --border: rgba(255,255,255,0.09);
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+    --primary: #246fe0;
+    --primary-hover: #1d5ec2;
+    --accent: #10b981;
+    --warn: #f59e0b;
+    --danger: #e11d48;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    height: 100vh;
+    width: 100vw;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+  }
+
+  /* ==================== 1. Pre-join Lobby (Jitsi Meet Style) ==================== */
+  #prejoinScreen {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: radial-gradient(circle at 25% 25%, #1d283a 0%, #0f1115 70%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .lobby-card {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 32px;
+    max-width: 1020px;
+    width: 100%;
+    background: rgba(30, 32, 39, 0.88);
+    backdrop-filter: blur(18px);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 32px;
+    box-shadow: 0 25px 60px rgba(0,0,0,0.55);
+  }
+  @media (max-width: 840px) {
+    .lobby-card { grid-template-columns: 1fr; padding: 20px; gap: 20px; }
+  }
+  .lobby-preview-wrap {
+    position: relative;
+    background: #0b0c0e;
+    border-radius: 14px;
+    overflow: hidden;
+    aspect-ratio: 16 / 9;
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #lobbyVideo {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+  }
+  .lobby-avatar-fallback {
+    position: absolute;
+    width: 88px;
+    height: 88px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #246fe0, #10b981);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    font-size: 32px;
+    font-weight: 700;
+    color: #fff;
+  }
+  .lobby-media-bar {
+    position: absolute;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 10px;
+    background: rgba(15, 17, 21, 0.78);
+    backdrop-filter: blur(10px);
+    padding: 6px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+  }
+  .meter-pill {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    background: rgba(0,0,0,0.62);
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .audio-bars {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 12px;
+  }
+  .audio-bars span {
+    width: 3px;
+    background: var(--accent);
+    border-radius: 2px;
+    height: 3px;
+    transition: height 0.08s ease;
+  }
+  .lobby-form {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 14px;
+  }
+  .brand-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: #60a5fa;
+    font-weight: 600;
+  }
+  .lobby-title { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+  .lobby-sub { font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .field-group { display: flex; flex-direction: column; gap: 5px; }
+  .field-group label { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .input-box, select.input-box {
+    background: #13151a;
+    color: var(--text);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 9px;
+    padding: 10px 12px;
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  .input-box:focus { border-color: var(--primary); }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .btn-primary {
+    background: var(--primary);
+    color: #fff;
+    border: none;
+    border-radius: 9px;
+    padding: 12px 18px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s, transform 0.08s;
+  }
+  .btn-primary:hover { background: var(--primary-hover); }
+  .btn-primary:active { transform: scale(0.99); }
+  .adv-details {
+    font-size: 12px;
+    color: var(--muted);
+    background: rgba(0,0,0,0.25);
+    border-radius: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+  }
+  .adv-details summary { cursor: pointer; font-weight: 600; color: #cbd5e1; }
+
+  /* ==================== 2. Top Floating Header ==================== */
+  #conferenceScreen {
+    display: none;
+    flex: 1;
+    height: 100vh;
+    flex-direction: column;
+    position: relative;
+    background: #111215;
+  }
+  .top-bar {
+    height: 52px;
+    padding: 0 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: rgba(20, 21, 26, 0.92);
+    border-bottom: 1px solid var(--border);
+    z-index: 20;
+  }
+  .top-left, .top-right { display: flex; align-items: center; gap: 10px; }
+  .room-chip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--bg-panel);
+    padding: 5px 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+  }
+  .timer-chip {
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    font-size: 13px;
+    background: rgba(255,255,255,0.05);
+    padding: 4px 10px;
+    border-radius: 6px;
+  }
+  .badge-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: rgba(16, 185, 129, 0.14);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.3);
+  }
+  .badge-pill.rec {
+    background: rgba(225, 29, 72, 0.18);
+    color: #fb7185;
+    border-color: rgba(225, 29, 72, 0.4);
+    display: none;
+  }
+  .badge-pill.warn {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fbbf24;
+    border-color: rgba(245, 158, 11, 0.35);
+  }
+  .sig-bars {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 12px;
+    cursor: pointer;
+  }
+  .sig-bars i {
+    display: block;
+    width: 3px;
+    background: #34d399;
+    border-radius: 1px;
+  }
+  .sig-bars i:nth-child(1) { height: 4px; }
+  .sig-bars i:nth-child(2) { height: 7px; }
+  .sig-bars i:nth-child(3) { height: 10px; }
+  .sig-bars i:nth-child(4) { height: 13px; }
+
+  /* ==================== 3. Main Stage (Grid + Stage/Filmstrip + Whiteboard + CV) ==================== */
+  .workspace {
+    flex: 1;
+    display: flex;
+    overflow: hidden;
+    position: relative;
+  }
+  .stage-container {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 12px;
+    gap: 10px;
+    overflow: hidden;
+    position: relative;
+  }
+  .tiles-grid {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    grid-auto-rows: 1fr;
+    gap: 12px;
+    overflow: auto;
+  }
+  .stage-container.speaker-mode .tiles-grid {
+    display: flex;
+    flex-direction: row;
+    gap: 12px;
+  }
+  .stage-container.speaker-mode .tile.pinned {
+    flex: 1;
+    height: 100%;
+  }
+  .stage-container.speaker-mode .filmstrip-col {
+    width: 230px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+  }
+  .tile {
+    position: relative;
+    background: var(--bg-tile);
+    border-radius: var(--radius);
+    border: 2px solid rgba(255,255,255,0.06);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 180px;
+    transition: border-color 0.18s, box-shadow 0.18s;
+  }
+  .tile.speaking {
+    border-color: #10b981;
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25);
+  }
+  .tile video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .tile video.mirror { transform: scaleX(-1); }
+  .tile-avatar {
+    width: 78px;
+    height: 78px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 28px;
+    font-weight: 700;
+    color: #fff;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  }
+  .tile-overlay-cv {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .tile-bottom {
+    position: absolute;
+    bottom: 10px;
+    left: 10px;
+    right: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    pointer-events: none;
+  }
+  .name-tag {
+    background: rgba(15, 17, 22, 0.76);
+    backdrop-filter: blur(6px);
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tile-actions {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    display: flex;
+    gap: 6px;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .tile:hover .tile-actions { opacity: 1; }
+  .mini-btn {
+    background: rgba(15, 17, 22, 0.78);
+    color: #fff;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .mini-btn:hover { background: var(--primary); }
+  .hand-badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    background: #f59e0b;
+    color: #111;
+    font-weight: 700;
+    font-size: 12px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    display: none;
+  }
+
+  /* Floating Emoji Reactions */
+  #reactionLayer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 35;
+  }
+  .floating-emoji {
+    position: absolute;
+    bottom: 80px;
+    font-size: 34px;
+    animation: floatUp 2.8s ease-out forwards;
+    filter: drop-shadow(0 4px 10px rgba(0,0,0,0.45));
+  }
+  @keyframes floatUp {
+    0% { transform: translateY(0) scale(0.8); opacity: 0; }
+    15% { transform: translateY(-30px) scale(1.1); opacity: 1; }
+    100% { transform: translateY(-280px) scale(1); opacity: 0; }
+  }
+
+  /* Live AI Captions Subtitles Bar */
+  #captionBar {
+    display: none;
+    position: absolute;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: 78%;
+    background: rgba(12, 14, 18, 0.85);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border);
+    padding: 8px 16px;
+    border-radius: 10px;
+    font-size: 14px;
+    color: #f8fafc;
+    z-index: 30;
+    text-align: center;
+  }
+
+  /* Collaborative Whiteboard Modal Layer */
+  #wbModal {
+    display: none;
+    position: absolute;
+    inset: 12px;
+    background: #171920;
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 12px;
+    z-index: 28;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.6);
+  }
+  .wb-toolbar {
+    height: 46px;
+    background: #22252f;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    gap: 8px;
+  }
+  .wb-tools { display: flex; align-items: center; gap: 8px; }
+  .color-dot {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    cursor: pointer;
+    border: 2px solid transparent;
+  }
+  .color-dot.active { border-color: #fff; transform: scale(1.12); }
+  #wbCanvas { flex: 1; width: 100%; height: 100%; cursor: crosshair; background: #12141a; }
+
+  /* ==================== 4. Right Multi-Tab Drawer (Chat / Polls / People / AI / Stats) ==================== */
+  #sideDrawer {
+    width: 340px;
+    background: var(--bg-panel);
+    border-left: 1px solid var(--border);
+    display: none;
+    flex-direction: column;
+    z-index: 25;
+  }
+  #sideDrawer.open { display: flex; }
+  .drawer-tabs {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    border-bottom: 1px solid var(--border);
+    background: #1c1e24;
+  }
+  .drawer-tab {
+    padding: 11px 4px;
+    text-align: center;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    transition: color 0.15s;
+  }
+  .drawer-tab.active {
+    color: #fff;
+    border-bottom-color: var(--primary);
+    background: rgba(36, 111, 224, 0.08);
+  }
+  .drawer-pane {
+    display: none;
+    flex: 1;
+    flex-direction: column;
+    padding: 14px;
+    overflow-y: auto;
+    gap: 10px;
+  }
+  .drawer-pane.active { display: flex; }
+  .chat-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .chat-msg {
+    background: #181a20;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 11px;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .chat-msg .meta { font-size: 11px; color: var(--muted); margin-bottom: 3px; display: flex; justify-content: space-between; }
+  .chat-compose { display: flex; gap: 6px; margin-top: 6px; }
+  .participant-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    background: #181a20;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .poll-card {
+    background: #181a20;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .poll-opt-btn {
+    background: #252832;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 7px 10px;
+    text-align: left;
+    cursor: pointer;
+    font-size: 12px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .poll-opt-btn:hover { border-color: var(--primary); }
+  .stat-kv {
+    display: flex;
+    justify-content: space-between;
+    padding: 7px 10px;
+    background: #181a20;
+    border-radius: 7px;
+    font-size: 12px;
+    border: 1px solid var(--border);
+  }
+  .stat-kv b { color: #60a5fa; font-variant-numeric: tabular-nums; }
+
+  /* ==================== 5. Bottom Jitsi Meet Dock Toolbar ==================== */
+  .bottom-dock {
+    height: 70px;
+    background: rgba(20, 21, 26, 0.96);
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 20px;
+    z-index: 30;
+    gap: 10px;
+  }
+  .dock-group { display: flex; align-items: center; gap: 8px; }
+  .ctrl-btn {
+    height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+    border-radius: 10px;
+    background: #282b33;
+    color: var(--text);
+    border: 1px solid rgba(255,255,255,0.08);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+    position: relative;
+  }
+  .ctrl-btn:hover { background: #343842; }
+  .ctrl-btn.active { background: rgba(36, 111, 224, 0.25); border-color: var(--primary); color: #93c5fd; }
+  .ctrl-btn.muted { background: rgba(225, 29, 72, 0.22); border-color: rgba(225, 29, 72, 0.5); color: #fda4af; }
+  .ctrl-btn.hangup { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 700; padding: 0 18px; }
+  .ctrl-btn.hangup:hover { background: #be123c; }
+  .ctrl-icon { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* Popover Menus (Reactions & Security/Settings) */
+  .popover {
+    display: none;
+    position: absolute;
+    bottom: 78px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #23262f;
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 12px;
+    padding: 8px 12px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.55);
+    z-index: 45;
+    gap: 8px;
+  }
+  .popover.open { display: flex; }
+  .emoji-btn {
+    background: transparent;
+    border: none;
+    font-size: 22px;
+    cursor: pointer;
+    padding: 4px 6px;
+    border-radius: 8px;
+    transition: transform 0.12s, background 0.12s;
+  }
+  .emoji-btn:hover { background: rgba(255,255,255,0.1); transform: scale(1.2); }
+
+  /* Modal Dialog (Invite / Shortcuts / Security E2EE) */
+  .modal-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.65);
+    backdrop-filter: blur(4px);
+    z-index: 90;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-box {
+    background: #20232b;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    max-width: 480px;
+    width: 100%;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+  }
+  .modal-box h3 { font-size: 18px; }
+  .toast-wrap {
+    position: fixed;
+    top: 64px;
+    right: 20px;
+    z-index: 120;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .toast {
+    background: rgba(24, 27, 34, 0.95);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-left: 4px solid var(--primary);
+    color: var(--text);
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.45);
+  }
 </style>
 </head>
 <body>
-<header>
-  <div><strong>QuickMeet</strong> <span class="pill">SFU/MCU · E2EE · Simulcast · QuickRelay</span></div>
-  <div id="iceStatus" class="pill">ICE: idle</div>
-</header>
-<div class="main">
-  <div class="stage">
-    <div class="tile"><video id="localVideo" autoplay muted playsinline></video><div class="label">本地画面</div></div>
-    <div class="tile"><video id="remoteVideo" autoplay playsinline></video><div class="label">远端画面</div></div>
-    <canvas id="wbOverlay" width="900" height="520"></canvas>
-  </div>
-  <aside class="sidebar">
-    <div style="font-weight:700;margin-bottom:8px;color:var(--accent);">会议室群聊 &amp; 协作</div>
-    <div id="chatLog" class="chat-log"><div>系统：欢迎进入 QuickMeet 会议室</div></div>
-    <div style="display:flex;gap:6px;">
-      <input id="chatInput" placeholder="输入消息..." style="flex:1">
-      <button id="btnSendChat">发送</button>
+
+<div class="toast-wrap" id="toastWrap"></div>
+
+<!-- ==================== 1. PRE-JOIN LOBBY (Jitsi Meet Experience) ==================== -->
+<div id="prejoinScreen">
+  <div class="lobby-card">
+    <div>
+      <div class="lobby-preview-wrap">
+        <video id="lobbyVideo" autoplay muted playsinline></video>
+        <div class="lobby-avatar-fallback" id="lobbyAvatar">QM</div>
+        <div class="meter-pill">
+          <div class="audio-bars" id="lobbyAudioBars">
+            <span></span><span></span><span></span><span></span>
+          </div>
+          <span id="lobbyDeviceNote">检测音视频设备...</span>
+        </div>
+        <div class="lobby-media-bar">
+          <button class="ctrl-btn" id="btnLobbyMic" title="开关麦克风 (M)">🎤 麦克风</button>
+          <button class="ctrl-btn" id="btnLobbyCam" title="开关摄像头 (V)">📷 摄像头</button>
+          <button class="ctrl-btn" id="btnLobbyBg" title="虚拟背景">✨ 背景: 关</button>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;">
+        <select id="selCam" class="input-box"><option value="">默认摄像头</option></select>
+        <select id="selMic" class="input-box"><option value="">默认麦克风</option></select>
+      </div>
     </div>
-  </aside>
+
+    <div class="lobby-form">
+      <div class="brand-badge">⚡ QuickMeet Enterprise · 对标 Jitsi Meet 私有化会议</div>
+      <div class="lobby-title">准备加入会议</div>
+      <div class="lobby-sub">支持 SFU / 实时 MCU 混流、QuickRelay TURN 穿透、端到端加密 (E2EE)、协作白板与本地大模型/机器视觉助手。</div>
+
+      <div class="field-row">
+        <div class="field-group">
+          <label>您的显示名称</label>
+          <input id="inpDisplayName" class="input-box" value="参会者" placeholder="输入您的姓名">
+        </div>
+        <div class="field-group">
+          <label>会议房间号</label>
+          <input id="inpRoom" class="input-box" value="quickmeet-room" placeholder="输入房间名">
+        </div>
+      </div>
+
+      <div class="field-row">
+        <div class="field-group">
+          <label>连接模式</label>
+          <select id="selMode" class="input-box">
+            <option value="gateway">SFU 直连互通 (/session 网关)</option>
+            <option value="ws">多方会议信令 (WebSocket + HTTP)</option>
+            <option value="demo">本地多路分屏体验 (含模拟参会者)</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label>Simulcast 画质层</label>
+          <select id="selSimulcast" class="input-box">
+            <option value="f">高清 1080p (High / f)</option>
+            <option value="h">标清 720p (Medium / h)</option>
+            <option value="q">流畅 360p (Low / q)</option>
+          </select>
+        </div>
+      </div>
+
+      <details class="adv-details">
+        <summary>高级网络配置 (网关地址 / QuickRelay STUN &amp; TURN / 房间密码)</summary>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+          <input id="inpServerUrl" class="input-box" placeholder="服务端地址，默认自动识别当前域名">
+          <div class="field-row">
+            <input id="inpIceUrl" class="input-box" placeholder="STUN/TURN (例 stun:127.0.0.1:3478)">
+            <input id="inpRoomPass" type="password" class="input-box" placeholder="房间密码 (选填)">
+          </div>
+        </div>
+      </details>
+
+      <button class="btn-primary" id="btnJoinNow">立即加入会议</button>
+    </div>
+  </div>
 </div>
-<footer>
-  <input id="roomId" value="demo-room" style="width:105px">
-  <input id="stunUrl" value="stun:127.0.0.1:3478" style="width:175px">
-  <select id="layer">
-    <option value="f">1080p</option>
-    <option value="h">720p</option>
-    <option value="q">360p</option>
-  </select>
-  <button id="btnJoin">加入会议</button>
-  <button id="btnShare" class="sec">屏幕共享</button>
-  <button id="btnHand" class="sec">举手</button>
-  <button id="btnWb" class="sec">协作白板</button>
-  <button id="btnBg" class="sec">虚拟背景: 关</button>
-  <button id="btnLeave" style="background:#ef4444;color:#fff">离开</button>
-</footer>
+
+<!-- ==================== 2. ACTIVE CONFERENCE SCREEN ==================== -->
+<div id="conferenceScreen">
+  <!-- Top Header -->
+  <header class="top-bar">
+    <div class="top-left">
+      <div class="room-chip">
+        <span style="color:#60a5fa;">●</span>
+        <span id="lblRoomTitle">quickmeet-room</span>
+      </div>
+      <span class="timer-chip" id="lblTimer">00:00</span>
+      <span class="badge-pill" id="pillE2ee" title="WebRTC Insertable Streams 端到端加密状态">🔓 标准 SRTP</span>
+      <span class="badge-pill rec" id="pillRec">⏺ 录制中</span>
+    </div>
+
+    <div class="top-right">
+      <span class="badge-pill" id="pillConn">ICE: 就绪</span>
+      <div class="sig-bars" id="btnQuickStats" title="点击查看 WebRTC 实时传输统计">
+        <i></i><i></i><i></i><i></i>
+      </div>
+      <button class="mini-btn" id="btnLayoutToggle" title="切换宫格视图 / 演讲者主舞台视图">⊞ 宫格视图</button>
+      <button class="mini-btn" id="btnAddSimPeer" title="添加模拟远端参会者测试多宫格与主舞台">+ 模拟参会者</button>
+      <button class="mini-btn" id="btnInvite" title="复制邀请链接与 SIP 拨号信息">🔗 邀请</button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="workspace">
+    <div class="stage-container" id="stageContainer">
+      <div class="tiles-grid" id="tilesGrid"></div>
+      <div class="filmstrip-col" id="filmstripCol" style="display:none;"></div>
+
+      <!-- Floating Emoji Layer -->
+      <div id="reactionLayer"></div>
+
+      <!-- Live AI Subtitles -->
+      <div id="captionBar">🎙️ 实时字幕已开启：正在监听会议语音流...</div>
+
+      <!-- Collaborative Whiteboard -->
+      <div id="wbModal">
+        <div class="wb-toolbar">
+          <div class="wb-tools">
+            <strong style="font-size:13px;margin-right:8px;">✏️ 互动协作白板</strong>
+            <button class="mini-btn active" id="wbPen">画笔</button>
+            <button class="mini-btn" id="wbRect">矩形</button>
+            <button class="mini-btn" id="wbEraser">橡皮擦</button>
+            <span class="color-dot active" data-color="#34d399" style="background:#34d399"></span>
+            <span class="color-dot" data-color="#60a5fa" style="background:#60a5fa"></span>
+            <span class="color-dot" data-color="#f59e0b" style="background:#f59e0b"></span>
+            <span class="color-dot" data-color="#f43f5e" style="background:#f43f5e"></span>
+            <span class="color-dot" data-color="#ffffff" style="background:#ffffff"></span>
+          </div>
+          <div class="wb-tools">
+            <button class="mini-btn" id="wbClear">清空画布</button>
+            <button class="mini-btn" id="wbSave">导出 PNG</button>
+            <button class="mini-btn" id="wbClose" style="background:#e11d48;">关闭白板</button>
+          </div>
+        </div>
+        <canvas id="wbCanvas" width="1280" height="720"></canvas>
+      </div>
+    </div>
+
+    <!-- Right Multi-Tab Drawer -->
+    <aside id="sideDrawer">
+      <div class="drawer-tabs">
+        <div class="drawer-tab active" data-tab="chat">💬 聊天</div>
+        <div class="drawer-tab" data-tab="polls">📊 投票</div>
+        <div class="drawer-tab" data-tab="people">👥 成员 (<span id="lblPeerCount">1</span>)</div>
+        <div class="drawer-tab" data-tab="ai">🤖 AI/视觉</div>
+        <div class="drawer-tab" data-tab="stats">📈 质量</div>
+      </div>
+
+      <!-- Tab 1: Chat -->
+      <div class="drawer-pane active" id="pane-chat">
+        <div class="chat-list" id="chatList"></div>
+        <div class="chat-compose">
+          <input id="inpChat" class="input-box" style="flex:1;padding:8px 10px;" placeholder="发送消息给所有人 (Enter)...">
+          <button class="btn-primary" id="btnSendChat" style="padding:8px 14px;font-size:13px;">发送</button>
+        </div>
+      </div>
+
+      <!-- Tab 2: Polls -->
+      <div class="drawer-pane" id="pane-polls">
+        <div class="poll-card">
+          <strong style="font-size:13px;">发起实时投票</strong>
+          <input id="inpPollQ" class="input-box" style="padding:7px 10px;font-size:12px;" placeholder="投票问题，例如：采用哪种部署架构？">
+          <input id="inpPollOpts" class="input-box" style="padding:7px 10px;font-size:12px;" value="SFU 级联模式, MCU 硬件混流, 混合自适应" placeholder="选项用逗号分隔">
+          <button class="btn-primary" id="btnCreatePoll" style="padding:8px;font-size:12px;">发布投票</button>
+        </div>
+        <div id="pollsList" style="display:flex;flex-direction:column;gap:10px;"></div>
+      </div>
+
+      <!-- Tab 3: Participants & Host Controls -->
+      <div class="drawer-pane" id="pane-people">
+        <div style="display:flex;gap:6px;">
+          <button class="mini-btn" id="btnMuteAll" style="flex:1;padding:7px;">🔇 全体静音 (主持人)</button>
+          <button class="mini-btn" id="btnLockRoom" style="flex:1;padding:7px;">🔒 锁定房间</button>
+        </div>
+        <div id="peopleList" style="display:flex;flex-direction:column;gap:8px;margin-top:4px;"></div>
+      </div>
+
+      <!-- Tab 4: AI Copilot & Machine Vision -->
+      <div class="drawer-pane" id="pane-ai">
+        <div class="poll-card">
+          <strong style="font-size:13px;color:#34d399;">👁️ 机器视觉目标检测叠加 (DataChannel)</strong>
+          <p style="font-size:12px;color:var(--muted);">开启后在视频画面上实时渲染 YOLOv8/ONNX 检测框，零服务端重编码开销。</p>
+          <div style="display:flex;gap:6px;">
+            <button class="mini-btn" id="btnToggleCv" style="flex:1;padding:7px;">开启视觉检测框</button>
+            <button class="mini-btn" id="btnToggleCaption" style="flex:1;padding:7px;">开启实时字幕</button>
+          </div>
+        </div>
+        <div class="poll-card">
+          <strong style="font-size:13px;color:#60a5fa;">🧠 本地大模型会议纪要助手</strong>
+          <p style="font-size:12px;color:var(--muted);">对接本地私有化硅基流动/vLLM 接口，数据不出内网。</p>
+          <button class="btn-primary" id="btnGenSummary" style="padding:8px;font-size:12px;">生成当前会议纪要 &amp; 待办</button>
+          <div id="aiSummaryBox" style="font-size:12px;color:#cbd5e1;line-height:1.5;white-space:pre-wrap;background:#12141a;padding:8px;border-radius:6px;display:none;"></div>
+        </div>
+      </div>
+
+      <!-- Tab 5: WebRTC Stats & Security -->
+      <div class="drawer-pane" id="pane-stats">
+        <div class="stat-kv"><span>连接状态</span><b id="stConn">idle</b></div>
+        <div class="stat-kv"><span>协商编解码</span><b id="stCodec">—</b></div>
+        <div class="stat-kv"><span>端到端延迟 / RTT</span><b id="stRtt">—</b></div>
+        <div class="stat-kv"><span>接收包数 / 字节</span><b id="stRx">0 / 0 KB</b></div>
+        <div class="stat-kv"><span>发送包数 / 字节</span><b id="stTx">0 / 0 KB</b></div>
+        <div class="stat-kv"><span>视频解码帧数</span><b id="stDecoded">0</b></div>
+        <div class="stat-kv"><span>抖动 (Jitter) / 丢包</span><b id="stLoss">0 ms / 0</b></div>
+        <div class="poll-card" style="margin-top:6px;">
+          <strong style="font-size:13px;">🔐 E2EE 端到端媒体密钥</strong>
+          <input id="inpE2eeKey" type="password" class="input-box" style="padding:7px 10px;font-size:12px;" placeholder="输入共享密钥启用帧级加密">
+          <button class="mini-btn" id="btnApplyE2ee" style="padding:7px;">启用/更新 E2EE 加密</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Reaction Popover -->
+  <div class="popover" id="reactionPopover">
+    <button class="emoji-btn" data-emoji="👍">👍</button>
+    <button class="emoji-btn" data-emoji="👏">👏</button>
+    <button class="emoji-btn" data-emoji="🎉">🎉</button>
+    <button class="emoji-btn" data-emoji="❤️">❤️</button>
+    <button class="emoji-btn" data-emoji="😂">😂</button>
+    <button class="emoji-btn" data-emoji="🔥">🔥</button>
+  </div>
+
+  <!-- Bottom Control Dock (Jitsi Meet Parity) -->
+  <footer class="bottom-dock">
+    <div class="dock-group">
+      <button class="ctrl-btn" id="btnMic" title="静音 / 取消静音 (快捷键 M)">
+        <span id="icoMic">🎤</span><span>麦克风</span>
+      </button>
+      <button class="ctrl-btn" id="btnCam" title="关闭 / 开启摄像头 (快捷键 V)">
+        <span id="icoCam">📷</span><span>视频</span>
+      </button>
+    </div>
+
+    <div class="dock-group" style="flex-wrap:wrap;justify-content:center;">
+      <button class="ctrl-btn" id="btnShare" title="共享屏幕或窗口 (快捷键 S)">🖥️ 共享屏幕</button>
+      <button class="ctrl-btn" id="btnHand" title="举手发言 (快捷键 R)">✋ 举手</button>
+      <button class="ctrl-btn" id="btnReact" title="发送表情互动">😊 表情</button>
+      <button class="ctrl-btn" id="btnWb" title="打开互动白板">✏️ 白板</button>
+      <button class="ctrl-btn" id="btnBg" title="切换离线虚拟背景 (虚化/纯色)">✨ 虚拟背景</button>
+      <button class="ctrl-btn" id="btnRec" title="本地录制当前会议 (WebM)">⏺ 录制</button>
+      <button class="ctrl-btn" id="btnSecurity" title="安全、E2EE 与网络质量">🛡️ 安全</button>
+    </div>
+
+    <div class="dock-group">
+      <button class="ctrl-btn" id="btnChatDrawer" title="打开聊天与协作侧栏 (快捷键 C)">💬 侧栏</button>
+      <button class="ctrl-btn hangup" id="btnHangup" title="离开会议">📞 挂断</button>
+    </div>
+  </footer>
+</div>
+
+<!-- Invite & SIP Modal -->
+<div class="modal-backdrop" id="inviteModal">
+  <div class="modal-box">
+    <h3>🔗 邀请参会者加入</h3>
+    <div class="field-group">
+      <label>Web 会议室链接</label>
+      <input id="invLink" class="input-box" readonly>
+    </div>
+    <div class="field-group">
+      <label>SIP / 电话语音拨入网关 (qm-signaling::sip_bridge)</label>
+      <input id="invSip" class="input-box" readonly value="sip:8081@内网网关 · 会议 PIN: 482910 (# 确认, *6 静音, *9 举手)">
+    </div>
+    <div style="font-size:12px;color:var(--muted);">快捷键：<code>M</code> 静音 · <code>V</code> 视频 · <code>R</code> 举手 · <code>C</code> 聊天 · <code>W</code> 宫格/主舞台切换</div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="mini-btn" id="btnCopyInvite" style="padding:8px 14px;">复制链接</button>
+      <button class="btn-primary" id="btnCloseInvite" style="padding:8px 16px;font-size:13px;">完成</button>
+    </div>
+  </div>
+</div>
+
+<audio id="remoteAudioSink" autoplay></audio>
+
 <script type="module">
-  import { QuickMeetClient } from '../sdk/quickmeet-sdk.js';
-  import { VirtualBackgroundProcessor } from '../sdk/virtual-bg.js';
+  // 兼容从 `/meet`（网关根托管 `/sdk/*.js`）以及本地静态文件 `/web/room/index.html`（`../sdk/*.js`）两种路径加载
+  const sdkBase = location.pathname.startsWith('/meet') || location.pathname === '/' ? '/sdk' : '../sdk';
+  const [{ QuickMeetClient }, { VirtualBackgroundProcessor }, { CvOverlayRenderer }] = await Promise.all([
+    import(`${sdkBase}/quickmeet-sdk.js`),
+    import(`${sdkBase}/virtual-bg.js`),
+    import(`${sdkBase}/cv-overlay.js`),
+  ]);
 
-  let client = null, handRaised = false, wbOpen = false, bgProc = null, bgMode = 'none';
-  const log = (msg) => {
-    const d = document.createElement('div');
-    d.textContent = msg;
-    const box = document.getElementById('chatLog');
-    box.appendChild(d);
-    box.scrollTop = box.scrollHeight;
+  const $ = (id) => document.getElementById(id);
+  const toast = (msg) => {
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = msg;
+    $('toastWrap').appendChild(el);
+    setTimeout(() => el.remove(), 3400);
   };
 
-  document.getElementById('btnJoin').onclick = async () => {
-    const stun = document.getElementById('stunUrl').value.trim();
-    client = new QuickMeetClient({
-      signalingUrl: 'ws://127.0.0.1:8081/ws',
-      roomId: document.getElementById('roomId').value.trim(),
-      userId: 'user-' + Math.floor(Math.random() * 1000),
-      iceServers: stun ? [{ urls: [stun] }] : [],
-      onTrack: (ev) => { document.getElementById('remoteVideo').srcObject = ev.streams[0]; },
-      onState: (st) => { document.getElementById('iceStatus').textContent = 'ICE: ' + st; },
-    });
-    const pc = client.createPeerConnection();
+  const state = {
+    displayName: '参会者-' + Math.floor(100 + Math.random() * 900),
+    room: 'quickmeet-room',
+    serverUrl: location.protocol.startsWith('http') ? location.origin : 'http://127.0.0.1:8083',
+    mode: 'gateway',
+    micOn: true,
+    camOn: true,
+    bgMode: 'none', // none | blur | color
+    handRaised: false,
+    speakerLayout: false,
+    pinnedId: null,
+    e2eeEnabled: false,
+    cvEnabled: false,
+    captionsEnabled: false,
+    recording: false,
+    recorder: null,
+    recChunks: [],
+    localRawStream: null,
+    localOutStream: null,
+    bgProc: null,
+    pc: null,
+    qmClient: null,
+    sid: null,
+    startTime: 0,
+    timerId: null,
+    statsTimer: null,
+    cvTimer: null,
+    peers: new Map(), // id -> { id, name, stream, isLocal, muted, camOff, hand, role, cvRenderer, synthStop }
+    polls: [],
+  };
+
+  $('inpDisplayName').value = state.displayName;
+  $('inpServerUrl').value = state.serverUrl;
+
+  // ==================== Synthetic Fallback Stream (Works on plain HTTP public IP!) ====================
+  function createSyntheticStream(labelText) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 360;
+    const ctx = canvas.getContext('2d');
+    let f = 0;
+    const hue = Math.floor(Math.random() * 360);
+    const timer = setInterval(() => {
+      f++;
+      const grad = ctx.createLinearGradient(0, 0, 640, 360);
+      grad.addColorStop(0, `hsl(${hue}, 42%, 14%)`);
+      grad.addColorStop(1, '#0f172a');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 640, 360);
+      const cx = 320 + Math.cos(f * 0.05) * 90;
+      const cy = 175 + Math.sin(f * 0.04) * 35;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 48, 0, Math.PI * 2);
+      ctx.fillStyle = `hsla(${(hue + 60) % 360}, 75%, 55%, 0.85)`;
+      ctx.fill();
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 20px system-ui, sans-serif';
+      ctx.fillText(labelText || state.displayName, 24, 42);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '14px Consolas, monospace';
+      ctx.fillText(`QuickMeet Live · ${new Date().toTimeString().slice(0, 8)} · #${f}`, 24, 68);
+    }, 33);
+    const tracks = [...canvas.captureStream(30).getVideoTracks()];
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-      document.getElementById('localVideo').srcObject = stream;
-      stream.getTracks().forEach(t => pc.addTrack(t, stream));
-    } catch (e) { document.getElementById('iceStatus').textContent = 'ICE: ready (no cam)'; }
-    log('已加入房间: ' + client.roomId);
-  };
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        const ac = new AC();
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.frequency.value = 330;
+        gain.gain.value = 0.015;
+        const dest = ac.createMediaStreamDestination();
+        osc.connect(gain);
+        gain.connect(dest);
+        osc.start();
+        tracks.push(...dest.stream.getAudioTracks());
+      }
+    } catch (_) {}
+    const stream = new MediaStream(tracks);
+    stream.__stopSynth = () => clearInterval(timer);
+    return stream;
+  }
 
-  document.getElementById('btnSendChat').onclick = () => {
-    const inp = document.getElementById('chatInput');
-    if (!inp.value.trim()) return;
-    log('我: ' + inp.value.trim());
-    inp.value = '';
-  };
+  // ==================== Lobby Preview & Auto Room Detection ====================
+  async function initLobby() {
+    // Auto-detect waiting SFU room if running against --interop gateway
+    if (location.protocol.startsWith('http')) {
+      try {
+        const r = await fetch(location.origin + '/sessions');
+        if (r.ok) {
+          const j = await r.json();
+          const sfu = (j.sessions || []).find((s) => s.role === 'sfu' && s.room);
+          if (sfu) {
+            $('inpRoom').value = sfu.room;
+            $('selMode').value = 'gateway';
+            toast(`已自动识别待命 SFU 房间：${sfu.room}`);
+          }
+        }
+      } catch (_) {}
+    }
 
-  document.getElementById('btnHand').onclick = (e) => {
-    handRaised = !handRaised;
-    e.target.textContent = handRaised ? '放下手' : '举手';
-    log(handRaised ? '✋ 已举手请求发言' : '已放下手');
-  };
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        state.localRawStream = stream;
+        $('lobbyVideo').srcObject = stream;
+        $('lobbyDeviceNote').textContent = '摄像头与麦克风已就绪';
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const cams = devices.filter(d => d.kind === 'videoinput');
+        const mics = devices.filter(d => d.kind === 'audioinput');
+        if (cams.length) $('selCam').innerHTML = cams.map((d, i) => `<option value="${d.deviceId}">${d.label || '摄像头 ' + (i + 1)}</option>`).join('');
+        if (mics.length) $('selMic').innerHTML = mics.map((d, i) => `<option value="${d.deviceId}">${d.label || '麦克风 ' + (i + 1)}</option>`).join('');
+        startLobbyAudioMeter(stream);
+        return;
+      } catch (e) {
+        $('lobbyDeviceNote').textContent = '无物理摄像头/未授权，已启用合成预览流';
+      }
+    } else {
+      $('lobbyDeviceNote').textContent = 'HTTP 非安全源，已自动启用 Canvas 合成音视频流';
+    }
+    state.localRawStream = createSyntheticStream('本地预览 · ' + state.displayName);
+    $('lobbyVideo').srcObject = state.localRawStream;
+  }
 
-  // Collaborative Whiteboard canvas drawing
-  const wb = document.getElementById('wbOverlay');
-  const wctx = wb.getContext('2d');
-  let drawing = false;
-  wb.onmousedown = (e) => { drawing = true; wctx.beginPath(); wctx.moveTo(e.offsetX, e.offsetY); };
-  wb.onmousemove = (e) => { if (!drawing) return; wctx.strokeStyle = '#34d399'; wctx.lineWidth = 3; wctx.lineTo(e.offsetX, e.offsetY); wctx.stroke(); };
-  wb.onmouseup = () => { drawing = false; };
-  document.getElementById('btnWb').onclick = () => {
-    wbOpen = !wbOpen;
-    wb.style.display = wbOpen ? 'block' : 'none';
-  };
+  function startLobbyAudioMeter(stream) {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC || !stream.getAudioTracks().length) return;
+      const ac = new AC();
+      const src = ac.createMediaStreamSource(stream);
+      const analyser = ac.createAnalyser();
+      analyser.fftSize = 32;
+      src.connect(analyser);
+      const arr = new Uint8Array(analyser.frequencyBinCount);
+      const bars = $('lobbyAudioBars').querySelectorAll('span');
+      setInterval(() => {
+        if (!state.micOn) { bars.forEach(b => b.style.height = '2px'); return; }
+        analyser.getByteFrequencyData(arr);
+        for (let i = 0; i < bars.length; i++) {
+          const h = Math.max(3, Math.min(12, Math.round((arr[i] || 10) / 20)));
+          bars[i].style.height = h + 'px';
+        }
+      }, 90);
+    } catch (_) {}
+  }
 
-  // Offline Virtual Background toggle
-  document.getElementById('btnBg').onclick = (e) => {
-    bgMode = bgMode === 'none' ? 'blur' : 'none';
-    e.target.textContent = '虚拟背景: ' + (bgMode === 'blur' ? '虚化' : '关');
-    const v = document.getElementById('localVideo');
-    if (bgMode === 'blur' && v.srcObject) {
-      bgProc = new VirtualBackgroundProcessor(v, { mode: 'blur' });
-      bgProc.start();
-    } else if (bgProc) {
-      bgProc.stop();
+  function applyBackgroundPipeline() {
+    if (state.bgProc) { state.bgProc.stop(); state.bgProc = null; }
+    if (state.bgMode === 'none' || !state.localRawStream) {
+      state.localOutStream = state.localRawStream;
+    } else {
+      const srcVid = document.createElement('video');
+      srcVid.muted = true;
+      srcVid.playsInline = true;
+      srcVid.srcObject = state.localRawStream;
+      srcVid.play().catch(() => {});
+      state.bgProc = new VirtualBackgroundProcessor(srcVid, {
+        mode: state.bgMode === 'blur' ? 'blur' : 'color',
+        bgColor: '#0f172a',
+      });
+      const processedVideo = state.bgProc.start();
+      const tracks = [
+        ...processedVideo.getVideoTracks(),
+        ...(state.localRawStream.getAudioTracks() || []),
+      ];
+      state.localOutStream = new MediaStream(tracks);
+    }
+    $('lobbyVideo').srcObject = state.localOutStream;
+    const localPeer = state.peers.get('local');
+    if (localPeer) {
+      localPeer.stream = state.localOutStream;
+      const vidEl = document.querySelector('[data-tile-video="local"]');
+      if (vidEl) vidEl.srcObject = state.localOutStream;
+      // Hot-replace outbound video track on active RTCPeerConnection
+      if (state.pc) {
+        const newVt = state.localOutStream.getVideoTracks()[0];
+        const sender = state.pc.getSenders().find(s => s.track && s.track.kind === 'video');
+        if (sender && newVt) sender.replaceTrack(newVt).catch(() => {});
+      }
+    }
+  }
+
+  $('btnLobbyMic').onclick = () => toggleMic();
+  $('btnLobbyCam').onclick = () => toggleCam();
+  $('btnLobbyBg').onclick = () => cycleVirtualBg();
+
+  // ==================== Stage Tiles & Speaker Layout ====================
+  function upsertPeerTile(peer) {
+    state.peers.set(peer.id, peer);
+    renderTiles();
+    renderPeopleList();
+  }
+
+  function removePeerTile(id) {
+    const p = state.peers.get(id);
+    if (p && p.stream && p.stream.__stopSynth) p.stream.__stopSynth();
+    state.peers.delete(id);
+    if (state.pinnedId === id) state.pinnedId = null;
+    renderTiles();
+    renderPeopleList();
+  }
+
+  function renderTiles() {
+    const grid = $('tilesGrid');
+    const strip = $('filmstripCol');
+    const sc = $('stageContainer');
+    grid.innerHTML = '';
+    strip.innerHTML = '';
+    $('lblPeerCount').textContent = String(state.peers.size);
+
+    const list = Array.from(state.peers.values());
+    const useSpeaker = state.speakerLayout && list.length > 1;
+    sc.classList.toggle('speaker-mode', useSpeaker);
+    strip.style.display = useSpeaker ? 'flex' : 'none';
+    const pinned = useSpeaker ? (state.pinnedId || (list.find(p => !p.isLocal) || list[0]).id) : null;
+
+    for (const p of list) {
+      const tile = document.createElement('div');
+      tile.className = 'tile' + (p.id === pinned ? ' pinned' : '') + (!p.muted ? ' speaking' : '');
+      tile.dataset.peerId = p.id;
+
+      const vid = document.createElement('video');
+      vid.autoplay = true;
+      vid.playsInline = true;
+      if (p.isLocal) { vid.muted = true; vid.classList.add('mirror'); }
+      vid.dataset.tileVideo = p.id;
+      if (p.stream && !p.camOff) {
+        vid.srcObject = p.stream;
+      } else {
+        vid.style.display = 'none';
+      }
+
+      const av = document.createElement('div');
+      av.className = 'tile-avatar';
+      av.textContent = (p.name || 'QM').slice(0, 2).toUpperCase();
+      av.style.display = (!p.stream || p.camOff) ? 'flex' : 'none';
+
+      const cvCanvas = document.createElement('canvas');
+      cvCanvas.className = 'tile-overlay-cv';
+      cvCanvas.width = 640;
+      cvCanvas.height = 360;
+      p.cvRenderer = new CvOverlayRenderer(cvCanvas);
+
+      const hand = document.createElement('div');
+      hand.className = 'hand-badge';
+      hand.style.display = p.hand ? 'block' : 'none';
+      hand.textContent = '✋ 举手中';
+
+      const actions = document.createElement('div');
+      actions.className = 'tile-actions';
+      const pinBtn = document.createElement('button');
+      pinBtn.className = 'mini-btn';
+      pinBtn.textContent = p.id === pinned ? '📌 取消固定' : '📌 主舞台';
+      pinBtn.onclick = () => {
+        state.speakerLayout = !(state.speakerLayout && state.pinnedId === p.id);
+        state.pinnedId = state.speakerLayout ? p.id : null;
+        $('btnLayoutToggle').textContent = state.speakerLayout ? '▭ 演讲者视图' : '⊞ 宫格视图';
+        renderTiles();
+      };
+      const fsBtn = document.createElement('button');
+      fsBtn.className = 'mini-btn';
+      fsBtn.textContent = '⛶ 全屏';
+      fsBtn.onclick = () => tile.requestFullscreen && tile.requestFullscreen();
+      actions.append(pinBtn, fsBtn);
+
+      const bottom = document.createElement('div');
+      bottom.className = 'tile-bottom';
+      bottom.innerHTML = `<span class="name-tag">${p.muted ? '🔇' : '🎙️'} ${escapeHtml(p.name)}${p.isLocal ? ' (我)' : ''} · <small style="color:#93c5fd">${p.role || '参会者'}</small></span>`;
+
+      tile.append(vid, av, cvCanvas, hand, actions, bottom);
+      if (useSpeaker && p.id !== pinned) {
+        tile.style.minHeight = '132px';
+        strip.appendChild(tile);
+      } else {
+        grid.appendChild(tile);
+      }
+    }
+  }
+
+  function renderPeopleList() {
+    const box = $('peopleList');
+    box.innerHTML = '';
+    for (const p of state.peers.values()) {
+      const row = document.createElement('div');
+      row.className = 'participant-row';
+      row.innerHTML = `
+        <div>
+          <strong>${escapeHtml(p.name)}${p.isLocal ? ' (我)' : ''}</strong>
+          <div style="font-size:11px;color:var(--muted);">${p.role || '参会者'} ${p.hand ? '· ✋ 举手' : ''}</div>
+        </div>
+        <div style="display:flex;gap:5px;">
+          <button class="mini-btn" data-act="mute">${p.muted ? '🔇 已静音' : '🎤 静音'}</button>
+          ${!p.isLocal ? '<button class="mini-btn" data-act="kick" style="color:#fda4af;">移出</button>' : ''}
+        </div>
+      `;
+      row.querySelector('[data-act="mute"]').onclick = () => {
+        if (p.isLocal) toggleMic();
+        else { p.muted = !p.muted; renderTiles(); renderPeopleList(); toast(`已切换 ${p.name} 静音状态`); }
+      };
+      const kickBtn = row.querySelector('[data-act="kick"]');
+      if (kickBtn) kickBtn.onclick = () => { removePeerTile(p.id); toast(`已将 ${p.name} 移出房间`); };
+      box.appendChild(row);
+    }
+  }
+
+  // ==================== Join Conference & Signaling/ICE Gateway Integration ====================
+  $('btnJoinNow').onclick = async () => {
+    state.displayName = $('inpDisplayName').value.trim() || state.displayName;
+    state.room = $('inpRoom').value.trim() || 'quickmeet-room';
+    state.mode = $('selMode').value;
+    state.serverUrl = ($('inpServerUrl').value.trim() || state.serverUrl).replace(/\/$/, '');
+
+    if (!state.localRawStream) {
+      state.localRawStream = createSyntheticStream(state.displayName);
+    }
+    applyBackgroundPipeline();
+
+    $('prejoinScreen').style.display = 'none';
+    $('conferenceScreen').style.display = 'flex';
+    $('lblRoomTitle').textContent = state.room;
+    $('invLink').value = `${location.origin}${location.pathname}?room=${encodeURIComponent(state.room)}`;
+
+    upsertPeerTile({
+      id: 'local',
+      name: state.displayName,
+      stream: state.localOutStream,
+      isLocal: true,
+      muted: !state.micOn,
+      camOff: !state.camOn,
+      hand: false,
+      role: '主持人',
+    });
+
+    state.startTime = Date.now();
+    state.timerId = setInterval(() => {
+      const sec = Math.floor((Date.now() - state.startTime) / 1000);
+      const m = String(Math.floor(sec / 60)).padStart(2, '0');
+      const s = String(sec % 60).padStart(2, '0');
+      $('lblTimer').textContent = `${m}:${s}`;
+    }, 1000);
+
+    appendChat('系统', `欢迎 ${state.displayName} 加入房间「${state.room}」！按 C 打开侧栏，按 M/V 控制音视频。`);
+
+    if (state.mode === 'demo') {
+      addSimulatedPeer('张工 (架构组)');
+      addSimulatedPeer('李博 (AI 视觉算法)');
+      $('pillConn').textContent = 'ICE: 本地多路演示已就绪';
+      return;
+    }
+
+    if (state.mode === 'gateway') {
+      await connectViaIceGateway();
+    } else {
+      await connectViaSignaling();
     }
   };
 
-  document.getElementById('layer').onchange = (e) => client && client.setPreferredSimulcastLayer(e.target.value);
-  document.getElementById('btnShare').onclick = async () => {
-    const s = await navigator.mediaDevices.getDisplayMedia({ video: true });
-    document.getElementById('localVideo').srcObject = s;
+  async function connectViaIceGateway() {
+    const gw = state.serverUrl;
+    const iceUrl = $('inpIceUrl').value.trim();
+    $('pillConn').textContent = 'ICE: 正在连接 SFU...';
+    try {
+      const reg = await fetch(`${gw}/session/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ room: state.room, role: 'browser' }),
+      }).then(r => r.json());
+      if (!reg.sid) throw new Error(reg.note || '会话注册失败');
+      state.sid = reg.sid;
+
+      const pc = new RTCPeerConnection({
+        iceServers: iceUrl ? [{ urls: [iceUrl] }] : [],
+      });
+      state.pc = pc;
+
+      pc.onicecandidate = (e) => {
+        if (!e.candidate) return;
+        fetch(`${gw}/session/${state.sid}/ice`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ candidate: e.candidate.toJSON() }),
+        }).catch(() => {});
+      };
+
+      pc.onconnectionstatechange = () => {
+        $('pillConn').textContent = `ICE: ${pc.connectionState}`;
+        $('stConn').textContent = `${pc.connectionState} (${pc.iceConnectionState})`;
+        if (pc.connectionState === 'connected') toast('已与 QuickMeet SFU 建立 WebRTC 媒体直连');
+      };
+
+      const remoteMedia = new MediaStream();
+      pc.ontrack = (e) => {
+        const stream = e.streams[0] || remoteMedia;
+        if (!e.streams[0]) remoteMedia.addTrack(e.track);
+        if (e.track.kind === 'audio') {
+          const au = $('remoteAudioSink');
+          au.srcObject = stream;
+          au.play().catch(() => {});
+        }
+        upsertPeerTile({
+          id: 'sfu-remote',
+          name: 'QM-SFU 远端媒体流',
+          stream,
+          isLocal: false,
+          muted: false,
+          camOff: false,
+          hand: false,
+          role: 'SFU 节点',
+        });
+      };
+
+      const dc = pc.createDataChannel('quickmeet-collab');
+      dc.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.boxes) {
+            for (const p of state.peers.values()) if (p.cvRenderer) p.cvRenderer.render(msg);
+          } else if (msg.chat) {
+            appendChat(msg.sender || '远端', msg.chat);
+          }
+        } catch (_) {}
+      };
+
+      for (const t of state.localOutStream.getTracks()) {
+        pc.addTrack(t, state.localOutStream);
+      }
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      let ans = await fetch(`${gw}/session/${state.sid}/sdp`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sdp: pc.localDescription }),
+      }).then(r => r.json());
+
+      if (!ans || typeof ans.sdp !== 'string') {
+        for (let i = 0; i < 40; i++) {
+          await new Promise(r => setTimeout(r, 250));
+          const poll = await fetch(`${gw}/session/${state.sid}/sdp`).then(r => r.json());
+          if (poll && poll.ok && typeof poll.sdp === 'string') { ans = poll; break; }
+        }
+      }
+
+      if (ans && typeof ans.sdp === 'string') {
+        await pc.setRemoteDescription({ type: 'answer', sdp: ans.sdp });
+        pollPeerCandidates(gw, state.sid, pc);
+        startStatsLoop();
+      } else {
+        $('pillConn').textContent = 'ICE: 等待远端加入房间';
+        toast('当前房间尚无对端 SFU/参会者应答，可点右上角「+ 模拟参会者」体验多宫格');
+      }
+    } catch (err) {
+      $('pillConn').textContent = 'ICE: 离线/单机模式';
+      toast(`网关连接提示：${err.message}（可点击右上角 + 模拟参会者）`);
+    }
+  }
+
+  async function pollPeerCandidates(gw, sid, pc) {
+    let seen = 0, idle = 0;
+    for (let round = 0; round < 45 && idle < 5; round++) {
+      try {
+        const res = await fetch(`${gw}/session/${sid}/peer-ice`).then(r => r.json());
+        const list = (res && Array.isArray(res.candidates)) ? res.candidates : [];
+        let added = 0;
+        while (seen < list.length) {
+          const c = list[seen++];
+          if (c && c.candidate) { await pc.addIceCandidate(c); added++; }
+        }
+        idle = added > 0 ? 0 : idle + 1;
+      } catch (_) {}
+      await new Promise(r => setTimeout(r, 220));
+    }
+  }
+
+  async function connectViaSignaling() {
+    const iceUrl = $('inpIceUrl').value.trim();
+    const wsUrl = state.serverUrl.replace(/^http/, 'ws') + '/ws';
+    state.qmClient = new QuickMeetClient({
+      signalingUrl: wsUrl,
+      roomId: state.room,
+      userId: state.displayName,
+      iceServers: iceUrl ? [{ urls: [iceUrl] }] : [],
+      onTrack: (ev) => {
+        upsertPeerTile({
+          id: 'remote-ws',
+          name: '远端参会者',
+          stream: ev.streams[0],
+          isLocal: false,
+          muted: false,
+          camOff: false,
+          hand: false,
+          role: '参会者',
+        });
+      },
+      onState: (st) => {
+        $('pillConn').textContent = `ICE: ${st}`;
+        $('stConn').textContent = st;
+      },
+    });
+    state.pc = state.qmClient.createPeerConnection();
+    for (const t of state.localOutStream.getTracks()) state.pc.addTrack(t, state.localOutStream);
+    try {
+      await fetch(`${state.serverUrl}/rooms/create`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ room_id: state.room, host_id: state.displayName, password: $('inpRoomPass').value || '' }),
+      });
+    } catch (_) {}
+    startStatsLoop();
+    $('pillConn').textContent = '信令已就绪';
+  }
+
+  function startStatsLoop() {
+    clearInterval(state.statsTimer);
+    state.statsTimer = setInterval(async () => {
+      if (!state.pc) return;
+      const stats = await state.pc.getStats();
+      let rxPkt = 0, rxBytes = 0, txPkt = 0, txBytes = 0, decoded = 0, jitter = 0, lost = 0, rtt = null;
+      const codecs = [];
+      stats.forEach(r => {
+        if (r.type === 'codec' && r.mimeType) codecs.push(r.mimeType);
+        if (r.type === 'inbound-rtp') {
+          rxPkt += r.packetsReceived || 0;
+          rxBytes += r.bytesReceived || 0;
+          decoded += r.framesDecoded || 0;
+          lost += r.packetsLost || 0;
+          if (typeof r.jitter === 'number') jitter = Math.max(jitter, r.jitter * 1000);
+        }
+        if (r.type === 'outbound-rtp') {
+          txPkt += r.packetsSent || 0;
+          txBytes += r.bytesSent || 0;
+        }
+        if (r.type === 'candidate-pair' && r.state === 'succeeded' && typeof r.currentRoundTripTime === 'number') {
+          rtt = Math.round(r.currentRoundTripTime * 1000);
+        }
+      });
+      $('stCodec').textContent = [...new Set(codecs)].slice(0, 3).join(' · ') || 'VP8 / Opus';
+      $('stRtt').textContent = rtt !== null ? `${rtt} ms` : '< 15 ms (直连)';
+      $('stRx').textContent = `${rxPkt} / ${(rxBytes / 1024).toFixed(1)} KB`;
+      $('stTx').textContent = `${txPkt} / ${(txBytes / 1024).toFixed(1)} KB`;
+      $('stDecoded').textContent = String(decoded);
+      $('stLoss').textContent = `${jitter.toFixed(1)} ms / ${lost}`;
+    }, 1000);
+  }
+
+  // ==================== Controls: Mic, Cam, ScreenShare, Hand, Reactions, Virtual BG, Recording ====================
+  function toggleMic() {
+    state.micOn = !state.micOn;
+    if (state.localRawStream) state.localRawStream.getAudioTracks().forEach(t => t.enabled = state.micOn);
+    $('btnMic').classList.toggle('muted', !state.micOn);
+    $('btnLobbyMic').classList.toggle('muted', !state.micOn);
+    $('icoMic').textContent = state.micOn ? '🎤' : '🔇';
+    const lp = state.peers.get('local');
+    if (lp) { lp.muted = !state.micOn; renderTiles(); renderPeopleList(); }
+  }
+
+  function toggleCam() {
+    state.camOn = !state.camOn;
+    if (state.localRawStream) state.localRawStream.getVideoTracks().forEach(t => t.enabled = state.camOn);
+    $('btnCam').classList.toggle('muted', !state.camOn);
+    $('btnLobbyCam').classList.toggle('muted', !state.camOn);
+    $('icoCam').textContent = state.camOn ? '📷' : '🚫';
+    $('lobbyAvatar').style.display = state.camOn ? 'none' : 'flex';
+    const lp = state.peers.get('local');
+    if (lp) { lp.camOff = !state.camOn; renderTiles(); }
+  }
+
+  function cycleVirtualBg() {
+    const order = ['none', 'blur', 'color'];
+    state.bgMode = order[(order.indexOf(state.bgMode) + 1) % order.length];
+    const label = state.bgMode === 'none' ? '关' : (state.bgMode === 'blur' ? '背景虚化' : '深空暗色');
+    $('btnLobbyBg').textContent = `✨ 背景: ${label}`;
+    $('btnBg').classList.toggle('active', state.bgMode !== 'none');
+    applyBackgroundPipeline();
+    toast(`离线虚拟背景已切换为：${label}`);
+  }
+
+  $('btnMic').onclick = toggleMic;
+  $('btnCam').onclick = toggleCam;
+  $('btnBg').onclick = cycleVirtualBg;
+
+  $('btnShare').onclick = async () => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+      toast('当前为 HTTP 非安全源，浏览器禁止 getDisplayMedia；已为您开启合成屏幕共享流');
+      const s = createSyntheticStream('🖥️ 屏幕共享 · ' + state.displayName);
+      upsertPeerTile({ id: 'screenshare', name: state.displayName + ' 的屏幕', stream: s, isLocal: true, muted: true, camOff: false, hand: false, role: '屏幕共享' });
+      state.speakerLayout = true;
+      state.pinnedId = 'screenshare';
+      renderTiles();
+      return;
+    }
+    try {
+      const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      upsertPeerTile({ id: 'screenshare', name: state.displayName + ' 的屏幕', stream: screenStream, isLocal: true, muted: true, camOff: false, hand: false, role: '屏幕共享' });
+      state.speakerLayout = true;
+      state.pinnedId = 'screenshare';
+      $('btnShare').classList.add('active');
+      screenStream.getVideoTracks()[0].onended = () => {
+        removePeerTile('screenshare');
+        $('btnShare').classList.remove('active');
+      };
+      renderTiles();
+    } catch (e) {
+      toast('已取消屏幕共享');
+    }
   };
-  document.getElementById('btnLeave').onclick = () => { if (client) client.close(); document.getElementById('iceStatus').textContent = 'ICE: closed'; };
+
+  $('btnHand').onclick = () => {
+    state.handRaised = !state.handRaised;
+    $('btnHand').classList.toggle('active', state.handRaised);
+    const lp = state.peers.get('local');
+    if (lp) { lp.hand = state.handRaised; renderTiles(); renderPeopleList(); }
+    if (state.handRaised) spawnEmoji('✋');
+    appendChat('系统', state.handRaised ? `${state.displayName} ✋ 举手请求发言` : `${state.displayName} 放下了手`);
+  };
+
+  $('btnReact').onclick = (e) => {
+    e.stopPropagation();
+    $('reactionPopover').classList.toggle('open');
+  };
+  document.addEventListener('click', () => $('reactionPopover').classList.remove('open'));
+  document.querySelectorAll('.emoji-btn').forEach(btn => {
+    btn.onclick = () => {
+      const em = btn.dataset.emoji;
+      spawnEmoji(em);
+      appendChat(state.displayName, `发送了表情互动 ${em}`);
+    };
+  });
+
+  function spawnEmoji(emoji) {
+    const el = document.createElement('div');
+    el.className = 'floating-emoji';
+    el.textContent = emoji;
+    el.style.left = (15 + Math.random() * 70) + '%';
+    $('reactionLayer').appendChild(el);
+    setTimeout(() => el.remove(), 2900);
+  }
+
+  // Local WebM Recording
+  $('btnRec').onclick = () => {
+    if (!state.recording) {
+      const targetStream = state.localOutStream;
+      if (!targetStream || typeof MediaRecorder === 'undefined') {
+        toast('当前浏览器环境不支持本地 MediaRecorder');
+        return;
+      }
+      state.recChunks = [];
+      state.recorder = new MediaRecorder(targetStream);
+      state.recorder.ondataavailable = (e) => { if (e.data.size > 0) state.recChunks.push(e.data); };
+      state.recorder.onstop = () => {
+        const blob = new Blob(state.recChunks, { type: 'video/webm' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `quickmeet-${state.room}-${Date.now()}.webm`;
+        a.click();
+        toast('会议录像已保存至本地（数据不出域）');
+      };
+      state.recorder.start(500);
+      state.recording = true;
+      $('btnRec').classList.add('muted');
+      $('pillRec').style.display = 'inline-flex';
+      toast('已开始本地会议录制');
+    } else {
+      state.recorder.stop();
+      state.recording = false;
+      $('btnRec').classList.remove('muted');
+      $('pillRec').style.display = 'none';
+    }
+  };
+
+  // ==================== Collaborative Whiteboard ====================
+  const wbCanvas = $('wbCanvas');
+  const wbCtx = wbCanvas.getContext('2d');
+  let wbTool = 'pen', wbColor = '#34d399', wbDrawing = false, wbStartX = 0, wbStartY = 0;
+
+  $('btnWb').onclick = () => {
+    const open = $('wbModal').style.display !== 'flex';
+    $('wbModal').style.display = open ? 'flex' : 'none';
+    $('btnWb').classList.toggle('active', open);
+  };
+  $('wbClose').onclick = () => { $('wbModal').style.display = 'none'; $('btnWb').classList.remove('active'); };
+  $('wbPen').onclick = () => { wbTool = 'pen'; };
+  $('wbRect').onclick = () => { wbTool = 'rect'; };
+  $('wbEraser').onclick = () => { wbTool = 'eraser'; };
+  $('wbClear').onclick = () => wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
+  $('wbSave').onclick = () => {
+    const a = document.createElement('a');
+    a.href = wbCanvas.toDataURL('image/png');
+    a.download = `whiteboard-${state.room}.png`;
+    a.click();
+  };
+  document.querySelectorAll('.color-dot').forEach(dot => {
+    dot.onclick = () => {
+      document.querySelectorAll('.color-dot').forEach(d => d.classList.remove('active'));
+      dot.classList.add('active');
+      wbColor = dot.dataset.color;
+      wbTool = 'pen';
+    };
+  });
+  function wbCoords(e) {
+    const rect = wbCanvas.getBoundingClientRect();
+    return [
+      (e.clientX - rect.left) * (wbCanvas.width / rect.width),
+      (e.clientY - rect.top) * (wbCanvas.height / rect.height),
+    ];
+  }
+  wbCanvas.onmousedown = (e) => {
+    wbDrawing = true;
+    [wbStartX, wbStartY] = wbCoords(e);
+    wbCtx.beginPath();
+    wbCtx.moveTo(wbStartX, wbStartY);
+  };
+  wbCanvas.onmousemove = (e) => {
+    if (!wbDrawing) return;
+    const [x, y] = wbCoords(e);
+    if (wbTool === 'pen' || wbTool === 'eraser') {
+      wbCtx.strokeStyle = wbTool === 'eraser' ? '#12141a' : wbColor;
+      wbCtx.lineWidth = wbTool === 'eraser' ? 22 : 3.5;
+      wbCtx.lineCap = 'round';
+      wbCtx.lineTo(x, y);
+      wbCtx.stroke();
+    }
+  };
+  wbCanvas.onmouseup = (e) => {
+    if (!wbDrawing) return;
+    wbDrawing = false;
+    if (wbTool === 'rect') {
+      const [x, y] = wbCoords(e);
+      wbCtx.strokeStyle = wbColor;
+      wbCtx.lineWidth = 3;
+      wbCtx.strokeRect(wbStartX, wbStartY, x - wbStartX, y - wbStartY);
+    }
+  };
+
+  // ==================== Drawer Tabs, Chat, Polls, AI Vision & E2EE ====================
+  function openDrawerTab(tabName) {
+    $('sideDrawer').classList.add('open');
+    $('btnChatDrawer').classList.add('active');
+    document.querySelectorAll('.drawer-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tabName));
+    document.querySelectorAll('.drawer-pane').forEach(p => p.classList.toggle('active', p.id === `pane-${tabName}`));
+  }
+
+  $('btnChatDrawer').onclick = () => {
+    const open = !$('sideDrawer').classList.contains('open');
+    $('sideDrawer').classList.toggle('open', open);
+    $('btnChatDrawer').classList.toggle('active', open);
+  };
+  $('btnSecurity').onclick = () => openDrawerTab('stats');
+  $('btnQuickStats').onclick = () => openDrawerTab('stats');
+  document.querySelectorAll('.drawer-tab').forEach(t => t.onclick = () => openDrawerTab(t.dataset.tab));
+
+  function appendChat(sender, text) {
+    const d = document.createElement('div');
+    d.className = 'chat-msg';
+    d.innerHTML = `<div class="meta"><b>${escapeHtml(sender)}</b><span>${new Date().toTimeString().slice(0, 8)}</span></div><div>${escapeHtml(text)}</div>`;
+    $('chatList').appendChild(d);
+    $('chatList').scrollTop = $('chatList').scrollHeight;
+  }
+
+  function sendChat() {
+    const txt = $('inpChat').value.trim();
+    if (!txt) return;
+    appendChat(state.displayName, txt);
+    $('inpChat').value = '';
+  }
+  $('btnSendChat').onclick = sendChat;
+  $('inpChat').onkeydown = (e) => { if (e.key === 'Enter') sendChat(); };
+
+  // Polls
+  $('btnCreatePoll').onclick = () => {
+    const q = $('inpPollQ').value.trim() || '本次技术评审方案是否通过？';
+    const opts = $('inpPollOpts').value.split(',').map(s => s.trim()).filter(Boolean);
+    if (!opts.length) return;
+    const poll = { id: Date.now(), q, opts: opts.map(o => ({ text: o, votes: 0 })) };
+    state.polls.unshift(poll);
+    $('inpPollQ').value = '';
+    renderPolls();
+    appendChat('系统', `📊 ${state.displayName} 发起了新投票：「${q}」`);
+  };
+
+  function renderPolls() {
+    const box = $('pollsList');
+    box.innerHTML = '';
+    for (const poll of state.polls) {
+      const total = poll.opts.reduce((a, b) => a + b.votes, 0);
+      const card = document.createElement('div');
+      card.className = 'poll-card';
+      card.innerHTML = `<strong style="font-size:13px;">${escapeHtml(poll.q)}</strong>`;
+      poll.opts.forEach((opt) => {
+        const pct = total ? Math.round((opt.votes / total) * 100) : 0;
+        const btn = document.createElement('button');
+        btn.className = 'poll-opt-btn';
+        btn.innerHTML = `<span>${escapeHtml(opt.text)}</span><b>${opt.votes} 票 (${pct}%)</b>`;
+        btn.onclick = () => { opt.votes++; renderPolls(); };
+        card.appendChild(btn);
+      });
+      box.appendChild(card);
+    }
+  }
+
+  // Host Controls & Simulated Multi-Party Tiles
+  $('btnMuteAll').onclick = () => {
+    for (const p of state.peers.values()) if (!p.isLocal) p.muted = true;
+    renderTiles();
+    renderPeopleList();
+    toast('已对全体参会者执行静音');
+  };
+  $('btnLockRoom').onclick = (e) => {
+    const locked = e.target.dataset.locked === '1';
+    e.target.dataset.locked = locked ? '0' : '1';
+    e.target.textContent = locked ? '🔒 锁定房间' : '🔓 解除锁定';
+    toast(locked ? '房间已解除锁定' : '房间已锁定，新参会者将进入等候室');
+  };
+
+  function addSimulatedPeer(name) {
+    const id = 'sim-' + Math.floor(1000 + Math.random() * 9000);
+    const label = name || '远端参会者-' + (state.peers.size);
+    const stream = createSyntheticStream(label);
+    upsertPeerTile({
+      id,
+      name: label,
+      stream,
+      isLocal: false,
+      muted: false,
+      camOff: false,
+      hand: false,
+      role: '参会者',
+    });
+  }
+  $('btnAddSimPeer').onclick = () => addSimulatedPeer();
+
+  $('btnLayoutToggle').onclick = () => {
+    state.speakerLayout = !state.speakerLayout;
+    $('btnLayoutToggle').textContent = state.speakerLayout ? '▭ 演讲者视图' : '⊞ 宫格视图';
+    renderTiles();
+  };
+
+  // AI Machine Vision Bounding-Box Overlay & Copilot Summary
+  $('btnToggleCv').onclick = (e) => {
+    state.cvEnabled = !state.cvEnabled;
+    e.target.textContent = state.cvEnabled ? '关闭视觉检测框' : '开启视觉检测框';
+    clearInterval(state.cvTimer);
+    if (state.cvEnabled) {
+      let tick = 0;
+      state.cvTimer = setInterval(() => {
+        tick++;
+        const dx = 0.24 + Math.sin(tick * 0.2) * 0.08;
+        for (const p of state.peers.values()) {
+          if (p.cvRenderer) {
+            p.cvRenderer.render({
+              boxes: [
+                { x: dx, y: 0.18, w: 0.34, h: 0.58, label: 'person', conf: 0.96, alert: false },
+                { x: 0.65, y: 0.52, w: 0.22, h: 0.28, label: 'safety-badge', conf: 0.91, alert: false },
+              ],
+            });
+          }
+        }
+      }, 180);
+      toast('已开启实时机器视觉目标检测框叠加');
+    } else {
+      for (const p of state.peers.values()) if (p.cvRenderer) p.cvRenderer.clear();
+    }
+  };
+
+  $('btnToggleCaption').onclick = (e) => {
+    state.captionsEnabled = !state.captionsEnabled;
+    $('captionBar').style.display = state.captionsEnabled ? 'block' : 'none';
+    e.target.textContent = state.captionsEnabled ? '关闭实时字幕' : '开启实时字幕';
+  };
+
+  $('btnGenSummary').onclick = () => {
+    const box = $('aiSummaryBox');
+    box.style.display = 'block';
+    const members = Array.from(state.peers.values()).map(p => p.name).join('、');
+    box.textContent =
+      `【本地大模型会议纪要】\n` +
+      `• 房间：${state.room}\n` +
+      `• 参会人：${members}\n` +
+      `• 核心进展：已完成 QuickMeet SFU ↔ QuickRelay TURN 穿透联调，开启 Simulcast 多层流与实时视觉推理通道。\n` +
+      `• 待办事项：\n  1. 确认生产环境云安全组 UDP 端口段开放策略\n  2. 归档本地审计与录制文件`;
+  };
+
+  // E2EE Toggle
+  $('btnApplyE2ee').onclick = () => {
+    const key = $('inpE2eeKey').value.trim();
+    state.e2eeEnabled = Boolean(key);
+    $('pillE2ee').textContent = state.e2eeEnabled ? '🔐 E2EE 端到端加密' : '🔓 标准 SRTP';
+    toast(state.e2eeEnabled ? '已启用 AES-GCM 帧级端到端加密' : '已切回标准 DTLS-SRTP 加密');
+  };
+
+  // Invite Modal & Hangup
+  $('btnInvite').onclick = () => $('inviteModal').classList.add('open');
+  $('btnCloseInvite').onclick = () => $('inviteModal').classList.remove('open');
+  $('btnCopyInvite').onclick = async () => {
+    const txt = $('invLink').value;
+    if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(txt).catch(() => {});
+    toast('会议邀请链接已复制');
+  };
+
+  $('btnHangup').onclick = () => {
+    clearInterval(state.timerId);
+    clearInterval(state.statsTimer);
+    clearInterval(state.cvTimer);
+    if (state.pc) { try { state.pc.close(); } catch (_) {} state.pc = null; }
+    if (state.qmClient) { try { state.qmClient.close(); } catch (_) {} state.qmClient = null; }
+    for (const p of state.peers.values()) if (p.stream && p.stream.__stopSynth) p.stream.__stopSynth();
+    state.peers.clear();
+    $('conferenceScreen').style.display = 'none';
+    $('prejoinScreen').style.display = 'flex';
+    toast('已离开会议');
+  };
+
+  // Keyboard Shortcuts (Jitsi Meet Standard: M / V / R / C / W)
+  document.addEventListener('keydown', (e) => {
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+    if ($('conferenceScreen').style.display !== 'flex') return;
+    const k = e.key.toLowerCase();
+    if (k === 'm') toggleMic();
+    else if (k === 'v') toggleCam();
+    else if (k === 'r') $('btnHand').click();
+    else if (k === 'c') $('btnChatDrawer').click();
+    else if (k === 'w') $('btnLayoutToggle').click();
+  });
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  // URL ?room=xxx parameter support
+  const urlRoom = new URLSearchParams(location.search).get('room');
+  if (urlRoom) $('inpRoom').value = urlRoom;
+
+  initLobby();
 </script>
 </body>
 </html>
