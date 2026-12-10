@@ -8,41 +8,71 @@
   :root { --bg:#070d1a; --card:#111c30; --text:#f1f5f9; --muted:#94a3b8; --accent:#34d399; --border:#1e293b; }
   * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,sans-serif; }
   body { background:var(--bg); color:var(--text); height:100vh; display:flex; flex-direction:column; }
-  header { display:flex; justify-content:space-between; align-items:center; padding:12px 20px; border-bottom:1px solid var(--border); background:var(--card); }
+  header { display:flex; justify-content:space-between; align-items:center; padding:10px 18px; border-bottom:1px solid var(--border); background:var(--card); }
   .pill { padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; background:rgba(52,211,153,.15); color:var(--accent); }
-  .stage { flex:1; display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:14px; padding:16px; }
+  .main { flex:1; display:flex; overflow:hidden; }
+  .stage { flex:1; display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:12px; padding:14px; position:relative; }
   .tile { background:#020617; border:1px solid var(--border); border-radius:12px; position:relative; display:flex; align-items:center; justify-content:center; overflow:hidden; }
   video { width:100%; height:100%; object-fit:cover; }
   .label { position:absolute; bottom:10px; left:12px; background:rgba(0,0,0,.6); padding:4px 10px; border-radius:6px; font-size:12px; }
-  footer { display:flex; justify-content:center; gap:10px; flex-wrap:wrap; padding:14px; border-top:1px solid var(--border); background:var(--card); }
-  input, select { background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:7px 10px; font-size:13px; }
-  button { background:var(--accent); color:#04201a; border:none; border-radius:6px; padding:8px 16px; font-weight:700; cursor:pointer; }
+  #wbOverlay { display:none; position:absolute; inset:14px; background:rgba(2,6,23,.92); border:2px solid var(--accent); border-radius:12px; z-index:10; cursor:crosshair; }
+  .sidebar { width:290px; background:var(--card); border-left:1px solid var(--border); display:flex; flex-direction:column; padding:12px; }
+  .chat-log { flex:1; overflow:auto; font-size:13px; color:#cbd5e1; margin-bottom:10px; }
+  .chat-log div { margin-bottom:6px; padding:6px 8px; background:#070d1a; border-radius:6px; }
+  footer { display:flex; justify-content:center; gap:8px; flex-wrap:wrap; padding:12px; border-top:1px solid var(--border); background:var(--card); }
+  input, select { background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 9px; font-size:13px; }
+  button { background:var(--accent); color:#04201a; border:none; border-radius:6px; padding:7px 13px; font-weight:700; cursor:pointer; font-size:13px; }
+  button.sec { background:#1e293b; color:var(--text); }
 </style>
 </head>
 <body>
 <header>
-  <div><strong>QuickMeet</strong> <span class="pill">E2EE Ready · Simulcast · QuickRelay TURN</span></div>
+  <div><strong>QuickMeet</strong> <span class="pill">SFU/MCU · E2EE · Simulcast · QuickRelay</span></div>
   <div id="iceStatus" class="pill">ICE: idle</div>
 </header>
-<div class="stage">
-  <div class="tile"><video id="localVideo" autoplay muted playsinline></video><div class="label">本地画面</div></div>
-  <div class="tile"><video id="remoteVideo" autoplay playsinline></video><div class="label">远端画面</div></div>
+<div class="main">
+  <div class="stage">
+    <div class="tile"><video id="localVideo" autoplay muted playsinline></video><div class="label">本地画面</div></div>
+    <div class="tile"><video id="remoteVideo" autoplay playsinline></video><div class="label">远端画面</div></div>
+    <canvas id="wbOverlay" width="900" height="520"></canvas>
+  </div>
+  <aside class="sidebar">
+    <div style="font-weight:700;margin-bottom:8px;color:var(--accent);">会议室群聊 &amp; 协作</div>
+    <div id="chatLog" class="chat-log"><div>系统：欢迎进入 QuickMeet 会议室</div></div>
+    <div style="display:flex;gap:6px;">
+      <input id="chatInput" placeholder="输入消息..." style="flex:1">
+      <button id="btnSendChat">发送</button>
+    </div>
+  </aside>
 </div>
 <footer>
-  <input id="roomId" value="demo-room" placeholder="房间号" style="width:120px">
-  <input id="stunUrl" value="stun:127.0.0.1:3478" placeholder="QuickRelay STUN/TURN" style="width:200px">
+  <input id="roomId" value="demo-room" style="width:105px">
+  <input id="stunUrl" value="stun:127.0.0.1:3478" style="width:175px">
   <select id="layer">
-    <option value="f">1080p (High)</option>
-    <option value="h">720p (Mid)</option>
-    <option value="q">360p (Low)</option>
+    <option value="f">1080p</option>
+    <option value="h">720p</option>
+    <option value="q">360p</option>
   </select>
   <button id="btnJoin">加入会议</button>
-  <button id="btnShare">屏幕共享</button>
+  <button id="btnShare" class="sec">屏幕共享</button>
+  <button id="btnHand" class="sec">举手</button>
+  <button id="btnWb" class="sec">协作白板</button>
+  <button id="btnBg" class="sec">虚拟背景: 关</button>
   <button id="btnLeave" style="background:#ef4444;color:#fff">离开</button>
 </footer>
 <script type="module">
   import { QuickMeetClient } from '../sdk/quickmeet-sdk.js';
-  let client = null;
+  import { VirtualBackgroundProcessor } from '../sdk/virtual-bg.js';
+
+  let client = null, handRaised = false, wbOpen = false, bgProc = null, bgMode = 'none';
+  const log = (msg) => {
+    const d = document.createElement('div');
+    d.textContent = msg;
+    const box = document.getElementById('chatLog');
+    box.appendChild(d);
+    box.scrollTop = box.scrollHeight;
+  };
+
   document.getElementById('btnJoin').onclick = async () => {
     const stun = document.getElementById('stunUrl').value.trim();
     client = new QuickMeetClient({
@@ -59,7 +89,47 @@
       document.getElementById('localVideo').srcObject = stream;
       stream.getTracks().forEach(t => pc.addTrack(t, stream));
     } catch (e) { document.getElementById('iceStatus').textContent = 'ICE: ready (no cam)'; }
+    log('已加入房间: ' + client.roomId);
   };
+
+  document.getElementById('btnSendChat').onclick = () => {
+    const inp = document.getElementById('chatInput');
+    if (!inp.value.trim()) return;
+    log('我: ' + inp.value.trim());
+    inp.value = '';
+  };
+
+  document.getElementById('btnHand').onclick = (e) => {
+    handRaised = !handRaised;
+    e.target.textContent = handRaised ? '放下手' : '举手';
+    log(handRaised ? '✋ 已举手请求发言' : '已放下手');
+  };
+
+  // Collaborative Whiteboard canvas drawing
+  const wb = document.getElementById('wbOverlay');
+  const wctx = wb.getContext('2d');
+  let drawing = false;
+  wb.onmousedown = (e) => { drawing = true; wctx.beginPath(); wctx.moveTo(e.offsetX, e.offsetY); };
+  wb.onmousemove = (e) => { if (!drawing) return; wctx.strokeStyle = '#34d399'; wctx.lineWidth = 3; wctx.lineTo(e.offsetX, e.offsetY); wctx.stroke(); };
+  wb.onmouseup = () => { drawing = false; };
+  document.getElementById('btnWb').onclick = () => {
+    wbOpen = !wbOpen;
+    wb.style.display = wbOpen ? 'block' : 'none';
+  };
+
+  // Offline Virtual Background toggle
+  document.getElementById('btnBg').onclick = (e) => {
+    bgMode = bgMode === 'none' ? 'blur' : 'none';
+    e.target.textContent = '虚拟背景: ' + (bgMode === 'blur' ? '虚化' : '关');
+    const v = document.getElementById('localVideo');
+    if (bgMode === 'blur' && v.srcObject) {
+      bgProc = new VirtualBackgroundProcessor(v, { mode: 'blur' });
+      bgProc.start();
+    } else if (bgProc) {
+      bgProc.stop();
+    }
+  };
+
   document.getElementById('layer').onchange = (e) => client && client.setPreferredSimulcastLayer(e.target.value);
   document.getElementById('btnShare').onclick = async () => {
     const s = await navigator.mediaDevices.getDisplayMedia({ video: true });

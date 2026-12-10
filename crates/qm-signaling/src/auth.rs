@@ -41,6 +41,7 @@ impl SharedKey {
         DecodingKey::from_secret(&self.secret)
     }
 
+    #[allow(dead_code)]
     fn encoding(&self) -> EncodingKey {
         EncodingKey::from_secret(&self.secret)
     }
@@ -52,6 +53,7 @@ impl SharedKey {
 pub struct JwtVerifier {
     /// `None` = 鉴权关闭。
     key: Option<SharedKey>,
+    #[allow(dead_code)]
     exp_secs: u64,
     clock_skew_secs: u64,
     verify_exp: bool,

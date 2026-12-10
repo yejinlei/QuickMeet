@@ -148,7 +148,6 @@ pub fn simulate_forward_batch(
 mod tests {
     use super::*;
     use crate::track::{Track, TrackKind};
-    use std::collections::HashSet;
 
     fn make_track(publisher: &str, kind: TrackKind, subs: &[&str]) -> Track {
         let id = format!("{publisher}_{kind}");

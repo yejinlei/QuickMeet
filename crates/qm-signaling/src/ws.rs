@@ -93,6 +93,7 @@ pub struct WsReply {
 }
 
 impl WsReply {
+    #[allow(dead_code)]
     fn ok_(action: &str) -> Self {
         Self {
             ok: true,
@@ -237,6 +238,7 @@ impl WsRoom {
         !had
     }
 
+    #[allow(dead_code)]
     fn get(&self, id: &str) -> Option<&WsPeer> {
         self.peers.get(id)
     }

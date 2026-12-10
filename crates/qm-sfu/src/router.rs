@@ -584,8 +584,8 @@ mod tests {
     #[test]
     fn publish_and_list_tracks() {
         let r = router();
-        let audio = publish(&r, "room1", "alice", "audio");
-        let video = publish(&r, "room1", "alice", "video");
+        let _audio = publish(&r, "room1", "alice", "audio");
+        let _video = publish(&r, "room1", "alice", "video");
 
         let resp = r.route("GET", "/room/room1/tracks", &[]);
         assert!(resp.is_ok());
