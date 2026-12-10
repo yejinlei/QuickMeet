@@ -10,6 +10,7 @@
 pub mod bitstream;
 pub mod codec;
 pub mod egress;
+pub mod mcu;
 pub mod codec_id;
 pub mod frame;
 pub mod impls;
