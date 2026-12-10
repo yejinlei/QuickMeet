@@ -71,7 +71,7 @@ QM_TEST_STUN_URL=stun:127.0.0.1:13478 \
 
   <h2>5. 客户端与多端接入（全平台矩阵）</h2>
   <ul>
-    <li><strong>Web 会议室 UI</strong>：打开 <code>web/room/index.html</code>（基于 <code>web/sdk/quickmeet-sdk.js</code>，支持屏幕共享、Simulcast 清晰度切换与自动 ICE Restart）。</li>
+    <li><strong>Web 会议室 UI</strong>：打开 <code>web/room/index.html</code>（基于 <code>web/sdk/quickmeet-sdk.js</code> 与 <code>virtual-bg.js</code>，内置群聊、举手、协作白板、离线虚拟背景、屏幕共享、Simulcast 清晰度切换与自动 ICE Restart）。</li>
     <li><strong>桌面端（Windows/macOS/Linux）</strong>：<code>clients/desktop-tauri/</code>（Tauri v2 原生桌面封装）。</li>
     <li><strong>跨平台移动端（iOS/Android）</strong>：<code>clients/mobile-flutter/</code>（Flutter + <code>flutter_webrtc</code>）。</li>
     <li><strong>原生移动端 SDK</strong>：Android Kotlin（<code>clients/android-kotlin/QuickMeetAndroidClient.kt</code>）与 iOS Swift（<code>clients/ios-swift/QuickMeetIOSClient.swift</code>）。</li>

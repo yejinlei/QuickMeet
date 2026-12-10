@@ -67,7 +67,7 @@
 <section class="metrics">
   <div class="metric"><div class="num">2–9 ms</div><div class="lbl">Chrome VP8/H.264 端到端媒体延迟</div></div>
   <div class="metric"><div class="num">200+ 流</div><div class="lbl">单 SFU 节点媒体转发容量基准</div></div>
-  <div class="metric"><div class="num">251+</div><div class="lbl">全量自动化回归测试通过</div></div>
+  <div class="metric"><div class="num">260+</div><div class="lbl">全量自动化回归测试（零警告）</div></div>
   <div class="metric"><div class="num">0.44 s</div><div class="lbl">对接 QuickRelay STUN 建连实测</div></div>
 </section>
 
@@ -105,7 +105,8 @@
   <h2>核心能力</h2>
   <div class="features">
     <div class="feat"><h4>真实浏览器互通</h4><p>通过 Chrome VP8 / H.264 / Opus 端到端收发验证，0 丢包、低抖动。</p></div>
-    <div class="feat"><h4>房间与权限管控</h4><p>支持会议密码、人数上限、等候室审批、主持人权限与空房 5 分钟自动回收。</p></div>
+    <div class="feat"><h4>全套 Jitsi 级协作与双模式</h4><p>支持 SFU + 实时 MCU 多画面混流、群聊/举手/投票、协作白板、离线虚拟背景及 SIP/PSTN 电话呼入网关。</p></div>
+    <div class="feat"><h4>房间与权限管控</h4><p>支持会议密码、人数上限、等候室审批、主持人权限、审计日志与空房 5 分钟自动回收。</p></div>
     <div class="feat"><h4>NATS 分布式集群</h4><p>多媒体节点 + 旁听分发节点水平扩展，心跳判死 10s 内自动故障迁移。</p></div>
     <div class="feat"><h4>Simulcast + Dynacast + E2EE</h4><p>支持 360p/720p/1080p 三层自适应转发与无人订阅自动停推（最高省 90% 上行带宽），内置 E2EE 密文透传与轻量 Web SDK（自动 ICE Restart）。</p></div>
     <div class="feat"><h4>QuickRelay 穿透联动</h4><p>支持 <code>[ice]</code> 配置与最低负载 QuickRelay 实例选路，动态签发 Ephemeral TURN 凭证。</p></div>
