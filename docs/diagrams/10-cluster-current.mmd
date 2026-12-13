@@ -1,0 +1,28 @@
+---
+config:
+  theme: base
+  themeVariables:
+    primaryColor: "#162033"
+    primaryTextColor: "#e2e8f0"
+    primaryBorderColor: "#38bdf8"
+    lineColor: "#64748b"
+    fontFamily: "Microsoft YaHei, Segoe UI, sans-serif"
+---
+sequenceDiagram
+  autonumber
+  participant X as 原节点 X
+  participant A as 存活节点 A
+  participant N as NATS core
+  participant B as 目标节点 B
+  participant C as 客户端 / 真实 PC
+
+  X--xN: 心跳停止；无 lease / epoch / fencing
+  A->>A: 本地 last_seen 超过约 10s 且健康循环到来
+  A->>N: request migrate.req.B（无 source revision / request id）
+  N->>B: 迁移请求
+  B->>B: 检查自身健康和账面容量
+  B->>N: 发布 RoomState owner=B，revision 本地 +1
+  B-->>A: MigrationResult ok
+  Note over B: 只插入房间归属记录<br/>不恢复成员、密钥、PeerConnection、RTP 或订阅
+  Note over X,C: X 未被 fencing；客户端未收到新地址/重连票据<br/>原 PC 可能仍在，B 没有可接管的会议
+  Note over A,N: 快照仅启动时发送一次；core NATS 不保存最后值<br/>同 revision 也会覆盖，无法防止双 owner 或迟到状态

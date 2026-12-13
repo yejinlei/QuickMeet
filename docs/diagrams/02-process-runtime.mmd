@@ -1,0 +1,56 @@
+---
+config:
+  theme: base
+  themeVariables:
+    primaryColor: "#162033"
+    primaryTextColor: "#e2e8f0"
+    primaryBorderColor: "#38bdf8"
+    lineColor: "#64748b"
+    fontFamily: "Microsoft YaHei, Segoe UI, sans-serif"
+---
+flowchart LR
+  subgraph P1["进程 A：qm-demo --signal"]
+    H1["hyper HTTP Server<br/>默认 0.0.0.0 之外的配置地址:8081<br/>实际默认 192.168.0.10:8081"]
+    R1["SignalRouter<br/>同步 Mutex 状态"]
+    T1["Tokio 后台任务<br/>每 30 秒房间调度"]
+    H1 --> R1
+    T1 --> R1
+  end
+
+  subgraph P2["进程 B：qm-demo --interop --features webrtc"]
+    H2["hyper HTTP Gateway<br/>默认 127.0.0.1:8083"]
+    G2["共享 IceGatewayState<br/>SDP / candidate / meta"]
+    D2["interop feeder<br/>每 20ms 左右搬运候选与统计"]
+    PC2["BrowserNode<br/>1 个 RTCPeerConnection<br/>独立音视频 sample 定时任务"]
+    H2 --> G2
+    D2 --> G2
+    D2 --> PC2
+  end
+
+  subgraph P3["进程 C：qm-demo --cluster"]
+    N3["async-nats 连接与订阅任务"]
+    HB["心跳循环 5s"]
+    HC["健康检查循环 5s<br/>判死与串行迁移"]
+    REG["Registry + rooms<br/>本地内存状态"]
+    N3 --> REG
+    HB --> N3
+    HC --> REG
+    HC --> N3
+  end
+
+  NATS["外部 NATS<br/>127.0.0.1:4222"]
+  QR["外部 QuickRelay<br/>3478 / 5349"]
+  BROWSER["浏览器"]
+
+  BROWSER -->|"8081：/rooms、/room、/meet"| H1
+  BROWSER -->|"8083：/session、/sessions、/meet"| H2
+  PC2 <-->|"临时 UDP 端口段；BUNDLE"| BROWSER
+  N3 <-->|"core NATS"| NATS
+  BROWSER -.->|"仅手工 ICE URL 或独立测试；未接入自动选路"| QR
+
+  NOTE["--signal 会阻塞到退出，之后才判断 --cluster<br/>因此同进程同时传两个参数不会同时运行"]
+  P1 -.- NOTE
+  P3 -.- NOTE
+
+  classDef warn fill:#3b2414,stroke:#fbbf24,color:#fde68a;
+  class NOTE warn;

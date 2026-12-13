@@ -1,0 +1,40 @@
+---
+config:
+  theme: base
+  themeVariables:
+    primaryColor: "#162033"
+    primaryTextColor: "#e2e8f0"
+    primaryBorderColor: "#38bdf8"
+    lineColor: "#64748b"
+    fontFamily: "Microsoft YaHei, Segoe UI, sans-serif"
+---
+sequenceDiagram
+  autonumber
+  participant B as 浏览器 room/index.html
+  participant G as IceGateway :8083
+  participant D as qm-demo interop
+  participant N as BrowserNode / 1 PC
+
+  Note over B: getUserMedia 或合成流；gateway 模式不校验房间密码/JWT
+  B->>G: POST /session/register {room, role:"browser"}
+  G-->>B: sid；同房间最多提示一个 counterpart
+  D->>G: 启动时已 register {room, role:"sfu"}
+  B->>B: new RTCPeerConnection；addTrack 本地轨；createOffer
+  B->>G: POST /session/{browserSid}/sdp {offer}
+  loop 最多 40 次 × 250ms
+    D->>G: 读取 counterpart offer
+  end
+  D->>N: setRemoteDescription(offer)
+  N-->>D: answer + 本地 ICE candidates
+  D->>G: POST /session/{sfuSid}/sdp {answer}
+  B->>G: GET /session/{browserSid}/sdp 或 POST 响应中的对端 SDP
+  B->>G: POST /session/{browserSid}/ice（candidate JSON）
+  D->>G: GET /session/{sfuSid}/peer-ice
+  D->>N: addIceCandidate（必要时按多条 m-line 补齐）
+  N->>G: 写入 SFU candidate
+  B->>G: GET /session/{browserSid}/peer-ice
+  B->>N: STUN Binding / connectivity checks（UDP）
+  B<<->>N: DTLS handshake → SRTP/SRTCP；SCTP DataChannel
+  N-->>B: 预置或文件解码后的音视频 sample
+  B->>N: 浏览器上行 RTP；当前仅消费/计数，不转发给其他参会者
+  Note over B,G: HTTP 只交换 SDP/ICE；网关不经手 RTP。<br/>会话空闲 300s 回收；remote_addrs 另有未清理问题。

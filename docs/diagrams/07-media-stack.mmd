@@ -1,0 +1,45 @@
+---
+config:
+  theme: base
+  themeVariables:
+    primaryColor: "#162033"
+    primaryTextColor: "#e2e8f0"
+    primaryBorderColor: "#38bdf8"
+    lineColor: "#64748b"
+    fontFamily: "Microsoft YaHei, Segoe UI, sans-serif"
+---
+flowchart TB
+  subgraph APP["应用/信令层"]
+    A1["SDP Offer / Answer<br/>JSEP；HTTP JSON 轮询或规划中的 WSS"]
+    A2["ICE Candidate<br/>candidate、sdpMid、sdpMLineIndex"]
+    A3["房间控制<br/>join、权限、订阅、layer、mute、kick"]
+  end
+
+  subgraph WEB["浏览器 WebRTC 协议栈"]
+    W1["ICE / STUN RFC 8445、8489<br/>host / srflx / relay candidate"]
+    W2["DTLS 1.2/1.3 + DTLS-SRTP<br/>证书指纹经 SDP 校验"]
+    W3["SRTP / SRTCP<br/>音视频 RTP、RTCP RR/SR、NACK、PLI、REMB/TWCC"]
+    W4["SCTP over DTLS<br/>DataChannel；聊天/协同/AI 结果的目标通道"]
+    W5["Opus；VP8 / H.264<br/>浏览器编码与解码"]
+  end
+
+  subgraph NET["传输与网络"]
+    U["UDP<br/>媒体首选；ICE/DTLS/SRTP 复用"]
+    T["TCP<br/>HTTP/HTTPS 信令；TURN/TLS 或 ICE-TCP 兜底"]
+    R["QuickRelay TURN<br/>客户端 ↔ Relay：UDP/TCP/TLS<br/>Relay ↔ SFU：UDP peer 传输"]
+  end
+
+  A1 --> W1
+  A2 --> W1
+  A3 -.->|"目标：授权后改变订阅/发送策略"| W3
+  W1 --> U
+  W1 --> T
+  W2 --> U
+  W3 --> U
+  W4 --> U
+  W1 -.-> R
+  R --> U
+  W5 --> W3
+
+  NOTE["不要把 0x4000 ChannelData 当成新的媒体编码：<br/>它只是 TURN 客户端与 relay 之间封装 peer 数据的通道；<br/>relay 解封装后仍向 SFU 的 UDP 地址转发 STUN/Data 或 RTP。"]
+  R -.- NOTE

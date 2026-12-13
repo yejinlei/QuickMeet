@@ -1,0 +1,50 @@
+---
+config:
+  theme: base
+  themeVariables:
+    primaryColor: "#162033"
+    primaryTextColor: "#e2e8f0"
+    primaryBorderColor: "#38bdf8"
+    lineColor: "#64748b"
+    fontFamily: "Microsoft YaHei, Segoe UI, sans-serif"
+---
+flowchart LR
+  subgraph CLIENT["接入网络"]
+    P["发布者浏览器<br/>音频 Opus / 视频 VP8、H.264<br/>STUN binding + DTLS + RTP/RTCP"]
+    S1["订阅者 A"]
+    S2["订阅者 B / 旁听节点"]
+  end
+
+  subgraph EDGE["边界接入区"]
+    LB["HTTPS / WSS 反向代理<br/>443 → 8081 / 8083<br/>TLS、Host、请求体限制、粘性会话"]
+    QR1["QuickRelay-1<br/>UDP/TCP 3478；TLS 5349<br/>Relay 49152-57000；控制面 9090"]
+    QR2["QuickRelay-2<br/>独立 relay 端口段"]
+  end
+
+  subgraph QM["QuickMeet 目标会议节点"]
+    SIG["信令与房间控制<br/>HTTP / WSS<br/>鉴权、成员、权限、订阅协商"]
+    ICE["ICE / SDP 协调<br/>会话归属与重连"]
+    SFU["真实 SFU 数据面（待接线）<br/>Publisher PC / Subscriber PC<br/>RTP 转发、RTCP、NACK、层选择"]
+    ROOM["权威房间 / 成员 / 订阅状态<br/>需要持久化、CAS、租约与 fencing"]
+  end
+
+  NATS["NATS / KV 或更强一致存储<br/>节点心跳、路由、故障协调"]
+  AI["内网录制 / AI 工作器<br/>通过独立旁路或 egress 消费媒体"]
+
+  P -->|"HTTPS/WSS：SDP、ICE、join、subscribe"| LB --> SIG
+  SIG --> ROOM
+  ICE --> ROOM
+  SIG <--> NATS
+  S1 --> LB
+  S2 --> LB
+  P <-->|"host/srflx 直连；或 TURN allocation"| SFU
+  P <-->|"严格 NAT / 强制中继"| QR1 <-->|"TURN peer 侧 UDP → SFU"| SFU
+  S1 <-->|"SRTP 下行"| SFU
+  S2 <-->|"SRTP 下行或跨节点回源"| SFU
+  SIG -.->|"目标：拉取 readyz/metrics、选节点、签发短期凭证"| QR1
+  SIG -.-> QR2
+  SFU -.->|"目标：解码关键帧或 RTP egress，不阻塞转发热路径"| AI
+
+  classDef target fill:#10251c,stroke:#34d399,color:#d1fae5;
+  classDef planned fill:#172554,stroke:#60a5fa,color:#dbeafe;
+  class SFU,ROOM,AI planned;

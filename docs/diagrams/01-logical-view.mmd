@@ -1,0 +1,58 @@
+---
+config:
+  theme: base
+  themeVariables:
+    primaryColor: "#162033"
+    primaryTextColor: "#e2e8f0"
+    primaryBorderColor: "#38bdf8"
+    lineColor: "#64748b"
+    secondaryColor: "#0f172a"
+    tertiaryColor: "#07111f"
+    fontFamily: "Microsoft YaHei, Segoe UI, sans-serif"
+---
+flowchart TB
+  subgraph U["参与者与外部组件"]
+    B["Web / 移动端 / 桌面端"]
+    QR["QuickRelay<br/>STUN / TURN"]
+    NATS["NATS core 4222"]
+    AI["内网 AI / VLM 服务<br/>默认配置 127.0.0.1:3000"]
+  end
+
+  subgraph C["组合根：demos/qm-demo"]
+    MAIN["CLI 与模式选择<br/>--signal / --interop / --cluster"]
+    INTEROP["interop 会话驱动器<br/>预登记 sfu、轮询 SDP/ICE、送帧"]
+  end
+
+  subgraph L["Rust 库模块"]
+    SIG["qm-signaling<br/>SignalRouter / RoomManager / WsRouter<br/>IceGatewayState / JWT / TURN 选择纯函数"]
+    MEDIA["qm-media<br/>webrtc-rs PC / BrowserNode<br/>codec 测试 / RTP / MCU 与录制参数"]
+    SFU["qm-sfu（独立模型）<br/>TrackRegistry / Router<br/>NACK / FEC / BWE / Simulcast / 容量模拟"]
+    CLUSTER["qm-cluster<br/>NATS bus / Registry / Router<br/>心跳、归属与迁移记录"]
+    COMMON["qm-common<br/>配置、CIDR、错误、日志、JSONL 存储"]
+  end
+
+  B -->|"HTTP JSON；/session 轮询"| SIG
+  B -->|"目标：WSS；当前未见 Upgrade 接线"| SIG
+  B -.->|"可选 ICE server；未自动下发"| QR
+  INTEROP --> SIG
+  INTEROP --> MEDIA
+  MEDIA <-->|"ICE / DTLS / SRTP / SCTP"| B
+  CLUSTER <-->|"发布 / 订阅 / request-reply"| NATS
+  SIG --> COMMON
+  MEDIA --> COMMON
+  SFU --> COMMON
+  CLUSTER --> COMMON
+  MAIN --> SIG
+  MAIN --> MEDIA
+  MAIN --> CLUSTER
+  MAIN -.->|"qm-demo 未依赖 qm-sfu"| SFU
+  AI -.->|"仅见请求构造或配置，未形成媒体旁路闭环"| MEDIA
+
+  GAP["结构性断点<br/>qm-sfu 不依赖 webrtc；qm-signaling、qm-media、qm-cluster 也未调用 qm-sfu"]
+  SFU -.- GAP
+  CLUSTER -.- GAP
+
+  classDef gap fill:#3b2414,stroke:#fbbf24,color:#fde68a;
+  classDef ext fill:#10251c,stroke:#34d399,color:#d1fae5;
+  class GAP gap;
+  class QR,NATS,AI ext;

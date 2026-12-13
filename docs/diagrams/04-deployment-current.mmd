@@ -1,0 +1,37 @@
+---
+config:
+  theme: base
+  themeVariables:
+    primaryColor: "#10251c"
+    primaryTextColor: "#e2e8f0"
+    primaryBorderColor: "#34d399"
+    lineColor: "#64748b"
+    fontFamily: "Microsoft YaHei, Segoe UI, sans-serif"
+---
+flowchart LR
+  subgraph DEV["开发者电脑或内网（当前可复现的单机互通形态）"]
+    B["Chrome / Edge<br/>采集、RTCPeerConnection<br/>临时 UDP 端口"]
+    subgraph Q["qm-demo --interop"]
+      G["ICE Gateway HTTP :8083<br/>TCP；明文"]
+      S["IceGatewayState<br/>内存 SDP / ICE"]
+      N["BrowserNode<br/>webrtc-rs PeerConnection"]
+      G --- S
+      N --- S
+    end
+    P["可选 STUN/TURN<br/>当前互通入口未传入 iceServers"]
+  end
+
+  FW["防火墙 / 安全组<br/>TCP 8083；UDP 50000-50100 仅为示例"]
+  B -->|"① HTTP TCP 8083<br/>注册、SDP、candidate、统计 meta"| FW
+  FW --> G
+  B <-->|"② STUN 连通性检查<br/>③ DTLS 握手<br/>④ SRTP/SRTCP 与 SCTP DataChannel"| N
+  B -.->|"未接入：自动选路和临时凭证"| P
+
+  SIG["独立 qm-demo --signal<br/>TCP 8081<br/>/rooms、/room、/meet；无 /session"]
+  B -.->|"另一启动模式；不是 interop 的必需组件"| SIG
+
+  NOTE["8080 是 media.port 配置基准与健康展示字段<br/>当前没有代码 bind TCP/UDP 8080 作为媒体服务端口"]
+  Q -.- NOTE
+
+  classDef warn fill:#3b2414,stroke:#fbbf24,color:#fde68a;
+  class NOTE,P warn;

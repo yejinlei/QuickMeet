@@ -1,0 +1,32 @@
+---
+config:
+  theme: base
+  themeVariables:
+    primaryColor: "#162033"
+    primaryTextColor: "#e2e8f0"
+    primaryBorderColor: "#38bdf8"
+    lineColor: "#64748b"
+    fontFamily: "Microsoft YaHei, Segoe UI, sans-serif"
+---
+flowchart LR
+  UC1(["UC-01 创建/加入会议<br/>密码、等候室、角色"])
+  UC2(["UC-02 协商与穿透<br/>SDP、ICE、STUN/TURN"])
+  UC3(["UC-03 发布/订阅媒体<br/>音频、视频、屏幕、DataChannel"])
+  UC4(["UC-04 会中控制<br/>静音、踢人、聊天、布局、录制"])
+  UC5(["UC-05 扩容与故障<br/>调度、级联、迁移、重连"])
+
+  UC1 --> R1["RoomManager<br/>已测试的内存状态机"]
+  UC1 --> G1["/session 网关<br/>未接房间准入"]
+  UC2 --> G2["IceGateway + BrowserNode<br/>1:1 真实互通"]
+  UC2 --> Q1["QuickRelay<br/>标准 STUN/TURN；自动选路未接线"]
+  UC3 --> M1["BrowserNode<br/>收发与计数"]
+  UC3 --> S1["qm-sfu<br/>离线订阅/转发模型"]
+  UC4 --> R2["房间 HTTP 控制 API<br/>部分已实现"]
+  UC4 --> W1["Web UI<br/>多处仅本地演示"]
+  UC5 --> C1["qm-cluster<br/>NATS 归属记录"]
+  UC5 --> C2["真实媒体迁移<br/>未实现"]
+
+  classDef done fill:#10251c,stroke:#34d399,color:#d1fae5;
+  classDef partial fill:#3b2414,stroke:#fbbf24,color:#fde68a;
+  class R1,G2,Q1,M1 done;
+  class G1,S1,R2,W1,C1,C2 partial;

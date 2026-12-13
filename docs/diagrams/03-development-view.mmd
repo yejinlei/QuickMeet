@@ -1,0 +1,52 @@
+---
+config:
+  theme: base
+  themeVariables:
+    primaryColor: "#162033"
+    primaryTextColor: "#e2e8f0"
+    primaryBorderColor: "#38bdf8"
+    lineColor: "#64748b"
+    fontFamily: "Microsoft YaHei, Segoe UI, sans-serif"
+---
+flowchart TB
+  ROOT["Cargo workspace<br/>edition 2021 / rust-version 1.75"]
+
+  subgraph BE["后端与验收工具"]
+    C1["qm-common"]
+    C2["qm-media<br/>features: webrtc / native-codec"]
+    C3["qm-signaling"]
+    C4["qm-sfu<br/>无网络与 WebRTC 依赖"]
+    C5["qm-cluster<br/>async-nats 0.37"]
+    D1["qm-demo<br/>默认不启用 webrtc"]
+    D2["demos/qm-demo/interop.rs<br/>浏览器互通驱动器"]
+  end
+
+  subgraph FE["客户端与静态资源"]
+    W1["web/room/index.html<br/>原生 JS 单文件"]
+    W2["web/interop/index.html<br/>互通探针"]
+    W3["web/sdk/*.js"]
+    T1["Tauri 薄 WebView 壳"]
+    F1["Flutter 示例片段<br/>无平台工程与 FFI"]
+    M1["Android / iOS / Dart 辅助片段"]
+    DOC["docs/*.html<br/>含架构手册与近似会议室副本"]
+  end
+
+  subgraph OPS["交付与验证"]
+    CI["GitHub Actions<br/>cargo test --workspace<br/>release 多平台构建"]
+    DOCKER["Dockerfile / docker-compose.yml"]
+    BENCH["bench 与容量模拟<br/>非真实 RTP 压测"]
+    REPORT["reports/QM-019<br/>历史手工互通证据"]
+  end
+
+  ROOT --> C1 & C2 & C3 & C4 & C5 & D1
+  D1 --> C2 & C3 & C5
+  D1 --> D2
+  W1 --> W3
+  T1 --> W1
+  CI --> ROOT
+  DOCKER --> D1
+  BENCH --> C4
+  REPORT --> D2
+
+  classDef gap fill:#3b2414,stroke:#fbbf24,color:#fde68a;
+  class C4,F1,M1,DOCKER gap;

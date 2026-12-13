@@ -1,0 +1,33 @@
+---
+config:
+  theme: base
+  themeVariables:
+    primaryColor: "#162033"
+    primaryTextColor: "#e2e8f0"
+    primaryBorderColor: "#38bdf8"
+    lineColor: "#64748b"
+    fontFamily: "Microsoft YaHei, Segoe UI, sans-serif"
+---
+sequenceDiagram
+  autonumber
+  participant P as 发布者
+  participant SIG as 信令/房间
+  participant SFU as 真实 SFU（目标）
+  participant A as 订阅者 A
+  participant B as 订阅者 B
+
+  P->>SIG: join + 身份/房间凭证 + 设备与轨道能力
+  SIG-->>P: 成员、角色、权限、ICE 配置
+  P->>SFU: Publisher PC：Offer/ICE/DTLS
+  SFU-->>P: Answer；建立接收轨道
+  P->>SFU: RTP/RTCP：VP8/H.264 + Opus；可选 simulcast RID
+  SFU->>SIG: 注册 publisher/track/SSRC/层与健康状态
+  A->>SIG: subscribe(track/layer preference)
+  SIG->>SFU: 校验房间权限后建立/更新订阅
+  SFU-->>A: Subscriber Offer 或 renegotiation；DTLS-SRTP
+  SFU->>A: 仅转发已订阅轨道；改写 SSRC/seq/timestamp 并维护接收窗口
+  B->>SIG: subscribe；网络变差
+  B->>SFU: RTCP RR/NACK/TWCC（经浏览器协议栈）
+  SFU->>SFU: BWE + 层选择 + NACK/FEC 决策（必须接真实 feedback）
+  SFU-->>B: 降层、重传或关键帧请求；不重新编码常规视频
+  Note over SIG,SFU: 控制面决定“谁能订阅什么”，媒体面决定“实际发哪些包”。<br/>当前 qm-sfu 只有 publish/subscribe/forward 的 JSON 模拟模型。

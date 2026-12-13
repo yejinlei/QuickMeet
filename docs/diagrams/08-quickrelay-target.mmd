@@ -1,0 +1,34 @@
+---
+config:
+  theme: base
+  themeVariables:
+    primaryColor: "#162033"
+    primaryTextColor: "#e2e8f0"
+    primaryBorderColor: "#38bdf8"
+    lineColor: "#64748b"
+    fontFamily: "Microsoft YaHei, Segoe UI, sans-serif"
+---
+sequenceDiagram
+  autonumber
+  participant C as 浏览器
+  participant QM as QuickMeet 信令
+  participant QR as QuickRelay
+  participant SFU as QuickMeet 媒体节点
+
+  Note over QM,QR: 目标控制面：当前 select/issue 为纯函数，轮询与下发未接线
+  QM->>QR: GET /readyz；GET /metrics（默认控制面 9090）
+  QR-->>QM: ready/draining、active/max allocations
+  QM->>QM: 过滤满载/排空，按 active/max 排序
+  QM->>QM: username=expiry:user；HMAC-SHA1(shared_secret, username)
+  QM-->>C: iceServers [{urls, username, credential}] + TTL
+  Note over C,SFU: 以下为标准 TURN/ICE 数据路径，不依赖 QuickMeet 自定义协议
+  C->>QR: Allocate（3478/UDP 或 TCP；turns: 5349/TLS）
+  QR-->>C: 401 challenge / Allocate Success + XOR-RELAYED-ADDRESS
+  C->>QR: CreatePermission(XOR-PEER-ADDRESS=SFU)
+  C->>QR: ChannelBind（可选）
+  C->>QR: STUN Binding / ICE checks（relay candidate）
+  QR->>SFU: 从 Relay 端口池向 SFU UDP 发送媒体/STUN
+  SFU-->>QR: 回包到 relay allocation 的 peer 五元组
+  QR-->>C: Data Indication 或 ChannelData(0x4000)
+  C<<->>SFU: 经 TURN 中继的 DTLS / SRTP / SCTP
+  Note over QR: TURN 不解 SRTP；QuickMeet 仍负责 DTLS-SRTP 与（目标）端到端帧加密。<br/>Relay 端口池需与每实例范围、防火墙和安全组一致。

@@ -1,0 +1,29 @@
+---
+config:
+  theme: base
+  themeVariables:
+    primaryColor: "#162033"
+    primaryTextColor: "#e2e8f0"
+    primaryBorderColor: "#38bdf8"
+    lineColor: "#64748b"
+    fontFamily: "Microsoft YaHei, Segoe UI, sans-serif"
+---
+flowchart TD
+  START["容量目标：并发房间、发布者、订阅投递、旁听、带宽分别定义"] --> BASE["第一步：真实单机 SFU<br/>房间分片锁、每订阅者有界队列<br/>真实 RTP/RTCP、动态订阅、指标"]
+  BASE --> BENCH["第二步：实测基线<br/>固定分辨率/码率/包长/订阅矩阵<br/>CPU、RSS、PPS、Gbps、P95 队列与端到端卡顿"]
+  BENCH --> PART["第三步：按房间或 consistent hash 分配 owner<br/>一个房间的控制状态有唯一 epoch<br/>信令无状态化或粘性会话 + 共享存储"]
+  PART --> SCALE{"瓶颈在哪里？"}
+  SCALE -->|"房间数 / 信令连接"| SIGEXP["扩信令与网关<br/>WS 有界发送、连接级鉴权、限流、请求体上限"]
+  SCALE -->|"发布流与订阅投递"| MEDIAEXP["按媒体节点分流<br/>大房间单独调度；跨节点回源只传一份或少量层"]
+  SCALE -->|"旁听人数 / 下行带宽"| VIEWER["Listener / 直播式扇出树<br/>权限、延迟、互动降级与 CDN/级联分别设计"]
+  SCALE -->|"TURN 分配与中继带宽"| RELAY["QuickRelay 独立横向扩容<br/>互斥 relay 段、ready/draining、300 重定向或客户端重选"]
+  SIGEXP --> OBS["持续验收：重连、节点故障、NATS 断开、慢订阅者、滚动升级"]
+  MEDIAEXP --> OBS
+  VIEWER --> OBS
+  RELAY --> OBS
+  OBS --> FED["最后才考虑跨地域级联<br/>区域权威、回源鉴权、环路防止、骨干带宽与故障切换"]
+
+  classDef now fill:#3b2414,stroke:#fbbf24,color:#fde68a;
+  classDef goal fill:#172554,stroke:#60a5fa,color:#dbeafe;
+  class BASE,BENCH now;
+  class PART,SIGEXP,MEDIAEXP,VIEWER,RELAY,FED goal;
