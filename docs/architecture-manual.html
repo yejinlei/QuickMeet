@@ -151,7 +151,7 @@
 <a class="lv2" href="#10-2-关键文件索引">10.2 关键文件索引</a></aside>
   <main><h1 id="quickmeet-架构手册">QuickMeet 架构手册</h1>
 <blockquote>
-<p>版本：v2.0（全面重写） · 适用代码：<code>F:\src\QuickMeet</code> 当前主干
+<p>版本：v2.0（全面重写） · 适用代码：当前主干
 配套：本文档是<strong>架构视角</strong>权威说明，覆盖①系统架构总览、②WebRTC 原理与实现、③各模块实现细节，全部配 Mermaid 图示。使用视角（应用场景、配置示例、部署）见 <a href="user-manual.html">用户手册</a>。</p>
 </blockquote>
 <hr />
@@ -298,71 +298,71 @@
 </blockquote>
 <h3 id="2-1-webrtc-的整体分层">2.1 WebRTC 的整体分层</h3>
 <p>浏览器/客户端把 WebRTC 抽象为 <strong>Web API → WebRTC C++/Rust API → JSEP（会话描述协议）→ Transport（传输）→ Video/Audio Engine</strong> 的栈：</p>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-tb-1">
+<div class="diag"><div class="mermaid">
 flowchart TB
-    subgraph WebAPI[&quot;① Web API（浏览器对象）&quot;]
-        GM[&quot;getUserMedia()&quot;]
-        PC[&quot;RTCPeerConnection&quot;]
-        DC[&quot;RTCDataChannel&quot;]
+    subgraph WebAPI["① Web API（浏览器对象）"]
+        GM["getUserMedia()"]
+        PC["RTCPeerConnection"]
+        DC["RTCDataChannel"]
     end
-    subgraph CppAPI[&quot;② WebRTC API（原生实现）&quot;]
-        JSEP[&quot;JSEP / SDP&quot;]
-        ICE[&quot;ICE Agent + DTLS&quot;]
+    subgraph CppAPI["② WebRTC API（原生实现）"]
+        JSEP["JSEP / SDP"]
+        ICE["ICE Agent + DTLS"]
     end
-    subgraph Transport[&quot;③ Transport（传输层）&quot;]
-        SRTP[&quot;SRTP / SRTCP&quot;]
-        SCTP[&quot;SCTP（数据通道）&quot;]
-        UDP[&quot;UDP&quot;]
+    subgraph Transport["③ Transport（传输层）"]
+        SRTP["SRTP / SRTCP"]
+        SCTP["SCTP（数据通道）"]
+        UDP["UDP"]
     end
-    subgraph Engine[&quot;④ 媒体引擎&quot;]
-        VC[&quot;Video Engine&lt;br/&gt;编码/解码/抖动缓冲&quot;]
-        AC[&quot;Voice Engine&lt;br/&gt;NetEQ/回声消除/降噪&quot;]
+    subgraph Engine["④ 媒体引擎"]
+        VC["Video Engine<br/>编码/解码/抖动缓冲"]
+        AC["Voice Engine<br/>NetEQ/回声消除/降噪"]
     end
-    GM --&gt; VC
-    PC --&gt; JSEP
-    PC --&gt; ICE
-    DC --&gt; SCTP
-    JSEP --&gt; SRTP
-    ICE --&gt; SRTP
-    SCTP --&gt; UDP
-    SRTP --&gt; UDP
-    VC --&gt; SRTP
-    AC --&gt; SRTP
+    GM --> VC
+    PC --> JSEP
+    PC --> ICE
+    DC --> SCTP
+    JSEP --> SRTP
+    ICE --> SRTP
+    SCTP --> UDP
+    SRTP --> UDP
+    VC --> SRTP
+    AC --> SRTP
 </div></div>
 <p><strong>关键点</strong>：信令（SDP/ICE 交换）与媒体（RTP/SRTP 包）是<strong>两条独立通路</strong>。信令走 WebSocket/HTTP，媒体走 UDP。</p>
 <h3 id="2-2-信令通道-为什么媒体与信令分离">2.2 信令通道：为什么媒体与信令分离</h3>
 <p>WebRTC 本身<strong>不规定信令协议</strong>，只规定媒体与协商格式。信令负责：交换 <code>offer/answer</code>（SDP）、交换 ICE candidate、房间成员管理。</p>
-<div class="diag"><div class="mermaid" id="mermaid-sequencediagram-2">
+<div class="diag"><div class="mermaid">
 sequenceDiagram
     autonumber
     participant A as 客户端 A
     participant S as 信令服务器(Signaling)
     participant B as 客户端 B
-    A-&gt;&gt;S: join(room)
-    S-&gt;&gt;B: peer-joined(A)
-    A-&gt;&gt;S: offer(SDP)
-    S-&gt;&gt;B: offer(SDP)
-    B-&gt;&gt;S: answer(SDP)
-    S-&gt;&gt;A: answer(SDP)
-    A-&gt;&gt;S: ice-candidate
-    S-&gt;&gt;B: ice-candidate
-    B-&gt;&gt;S: ice-candidate
-    S-&gt;&gt;A: ice-candidate
-    Note over A,B: ICE 收敛后媒体直连(UDP) &lt;br/&gt;信令服务器退出媒体路径
+    A->>S: join(room)
+    S->>B: peer-joined(A)
+    A->>S: offer(SDP)
+    S->>B: offer(SDP)
+    B->>S: answer(SDP)
+    S->>A: answer(SDP)
+    A->>S: ice-candidate
+    S->>B: ice-candidate
+    B->>S: ice-candidate
+    S->>A: ice-candidate
+    Note over A,B: ICE 收敛后媒体直连(UDP) <br/>信令服务器退出媒体路径
 </div></div>
 <p>QuickMeet 用 WebSocket JSON 报文实现信令（<code>crates/qm-signaling/src/ws.rs</code>），报文字段见 §4.2。</p>
 <h3 id="2-3-连通性-ice-stun-turn">2.3 连通性：ICE / STUN / TURN</h3>
 <p><strong>ICE（Interactive Connectivity Establishment）</strong> 收集候选并做连通性检查：</p>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-lr-3">
+<div class="diag"><div class="mermaid">
 flowchart LR
-    A[客户端 A] --&gt;|&quot;Host候选&lt;br/&gt;192.168.x.x&quot;| NAT1[NAT A]
-    A --&gt;|&quot;Srflx候选&lt;br/&gt;STUN 发现公网映射&quot;| STUN1[STUN]
-    A --&gt;|&quot;Relay候选&lt;br/&gt;TURN 中转&quot;| TURN1[TURN]
-    B[客户端 B] --&gt;|Host| NAT2[NAT B]
-    B --&gt;|Srflx| STUN2[STUN]
-    B --&gt;|Relay| TURN2[TURN]
-    NAT1 &lt;--&gt;|&quot;直连(host-host / srflx)&quot;| NAT2
-    TURN1 &lt;--&gt;|&quot;relay 中转兜底&quot;| TURN2
+    A[客户端 A] -->|"Host候选<br/>192.168.x.x"| NAT1[NAT A]
+    A -->|"Srflx候选<br/>STUN 发现公网映射"| STUN1[STUN]
+    A -->|"Relay候选<br/>TURN 中转"| TURN1[TURN]
+    B[客户端 B] -->|Host| NAT2[NAT B]
+    B -->|Srflx| STUN2[STUN]
+    B -->|Relay| TURN2[TURN]
+    NAT1 <-->|"直连(host-host / srflx)"| NAT2
+    TURN1 <-->|"relay 中转兜底"| TURN2
 </div></div>
 <ul>
 <li><strong>Host 候选</strong>：网卡本地 IP（内网直连首选）。</li>
@@ -378,21 +378,21 @@ flowchart LR
 </ul>
 <p>QuickMeet 通过 webrtc-rs 的 <code>PeerConnectionConfig</code> 自动建立 DTLS-SRTP（<code>rtc_configuration_with_ice</code>），不手写加密。</p>
 <h3 id="2-5-媒体管线-采集-编码-rtp-传输-解码">2.5 媒体管线：采集 → 编码 → RTP → 传输 → 解码</h3>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-lr-4">
+<div class="diag"><div class="mermaid">
 flowchart LR
-    subgraph Sender[&quot;发送端&quot;]
-        CAP[采集&lt;br/&gt;camera/mic] --&gt; ENC[编码&lt;br/&gt;VP8/H264/Opus]
-        ENC --&gt; PAC[打包 RTP&lt;br/&gt;Depacketize→Packetize]
-        PAC --&gt; SEND[&quot;SRTP 发送&lt;br/&gt;UDP&quot;]
+    subgraph Sender["发送端"]
+        CAP[采集<br/>camera/mic] --> ENC[编码<br/>VP8/H264/Opus]
+        ENC --> PAC[打包 RTP<br/>Depacketize→Packetize]
+        PAC --> SEND["SRTP 发送<br/>UDP"]
     end
-    subgraph Receiver[&quot;接收端&quot;]
-        RECV[&quot;SRTP 接收&lt;br/&gt;UDP&quot;] --&gt; JB[JitterBuffer&lt;br/&gt;防抖动/重排序]
-        JB --&gt; NACK[NACK/RTX 重传]
-        JB --&gt; DEC[解码&lt;br/&gt;VP8/H264/Opus]
-        DEC --&gt; REN[渲染/播放]
+    subgraph Receiver["接收端"]
+        RECV["SRTP 接收<br/>UDP"] --> JB[JitterBuffer<br/>防抖动/重排序]
+        JB --> NACK[NACK/RTX 重传]
+        JB --> DEC[解码<br/>VP8/H264/Opus]
+        DEC --> REN[渲染/播放]
     end
-    SEND --&gt;|&quot;RTP 包&lt;br/&gt;含 seq/ts/ssrc/扩展头&quot;| RECV
-    RECV -.-&gt;|&quot;RTCP NACK&quot;| SEND
+    SEND -->|"RTP 包<br/>含 seq/ts/ssrc/扩展头"| RECV
+    RECV -.->|"RTCP NACK"| SEND
 </div></div>
 <ul>
 <li><strong>RTP 头</strong>：<code>seq</code>（丢包检测）、<code>ts</code>（时间戳/抖动）、<code>ssrc</code>（流标识）、<code>marker</code>（帧边界）、<code>cc</code>（CSRC）。</li>
@@ -404,12 +404,12 @@ flowchart LR
 <p>QuickMeet 手写实现了 <code>RtpPacket</code>/<code>RtpHeader</code>/头扩展与 RTCP（PLI/FIR/SR/RR），见 §6.2。</p>
 <h3 id="2-6-拥塞控制-gcc">2.6 拥塞控制（GCC）</h3>
 <p>Google Congestion Control（GCC）用<strong>延迟梯度</strong>（<code>abs-send-time</code> 头扩展）与<strong>丢失率</strong>联合估计可用带宽，发送端用 <strong>AIMD</strong>（加性增/乘性减）调节码率：</p>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-lr-5">
+<div class="diag"><div class="mermaid">
 flowchart LR
-    RX[接收端] --&gt;|&quot;RTCP TWCC / RR&lt;br/&gt;丢包率+时延&quot;| EST[带宽估计器]
-    EST --&gt;|&quot;estimated_bw&quot;| AIMD[AIMD 速率控制器]
-    AIMD --&gt;|&quot;target_bitrate&quot;| ENC[编码器]
-    ENC --&gt;|&quot;码率调整&quot;| TX[发送端]
+    RX[接收端] -->|"RTCP TWCC / RR<br/>丢包率+时延"| EST[带宽估计器]
+    EST -->|"estimated_bw"| AIMD[AIMD 速率控制器]
+    AIMD -->|"target_bitrate"| ENC[编码器]
+    ENC -->|"码率调整"| TX[发送端]
 </div></div>
 <p>QuickMeet 的 <code>qm-sfu::bwe</code> 实现了 <code>BweEstimator</code>、<code>AimdRateController</code>、<code>trendline</code>（延迟梯度）、<code>twcc</code>（<code>RtcpTransportWideCc</code>）。</p>
 <h3 id="2-7-sdp-与-jsep">2.7 SDP 与 JSEP</h3>
@@ -417,14 +417,14 @@ flowchart LR
 <li><strong>JSEP（JavaScript Session Establishment Protocol）</strong>：offer/answer 状态机。</li>
 <li><strong>SDP（Session Description Protocol）</strong>：描述媒体段（<code>m=</code>）、编解码（<code>rtpmap</code>）、候选（<code>a=candidate</code>）、指纹（<code>a=fingerprint</code>）。</li>
 </ul>
-<div class="diag"><div class="mermaid" id="mermaid-statediagram-v2-6">
+<div class="diag"><div class="mermaid">
 stateDiagram-v2
-    [*] --&gt; Stable
-    Stable --&gt; HaveLocalOffer: setLocalDescription(offer)
-    HaveLocalOffer --&gt; Stable: setRemoteDescription(answer)
-    Stable --&gt; HaveRemoteOffer: setRemoteDescription(offer)
-    HaveRemoteOffer --&gt; Stable: setLocalDescription(answer)
-    HaveLocalOffer --&gt; Stable: 失败/取消
+    [*] --> Stable
+    Stable --> HaveLocalOffer: setLocalDescription(offer)
+    HaveLocalOffer --> Stable: setRemoteDescription(answer)
+    Stable --> HaveRemoteOffer: setRemoteDescription(offer)
+    HaveRemoteOffer --> Stable: setLocalDescription(answer)
+    HaveLocalOffer --> Stable: 失败/取消
 </div></div>
 <h3 id="2-8-编解码器">2.8 编解码器</h3>
 <table>
@@ -489,7 +489,7 @@ stateDiagram-v2
 <hr />
 <h2 id="3-项目架构总览">3. 项目架构总览</h2>
 <h3 id="3-1-workspace-拓扑">3.1 Workspace 拓扑</h3>
-<pre><code>F:\src\QuickMeet\
+<pre><code><quickmeet>/
 ├── Cargo.toml                # workspace: 6 成员
 ├── config/
 │   ├── default.toml          # 默认全量配置
@@ -511,49 +511,49 @@ stateDiagram-v2
 └── docs/                     # 本手册 + RUNBOOK/CLUSTER_DESIGN/SFU_DESIGN
 </code></pre>
 <h3 id="3-2-分层依赖图">3.2 分层依赖图</h3>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-tb-7">
+<div class="diag"><div class="mermaid">
 flowchart TB
-    APP[&quot;demos/qm-demo&lt;br/&gt;(可执行: CLI/Hub/interop)&quot;]
-    MEDIA[&quot;crates/qm-media&lt;br/&gt;PeerConnection·RTP·Codec·MCU·AI&quot;]
-    SIGNAL[&quot;crates/qm-signaling&lt;br/&gt;WS信令·JWT·房间·ICE网关·SIP&quot;]
-    SFU[&quot;crates/qm-sfu&lt;br/&gt;Router·Forwarding·BWE·Simulcast·E2EE·Recovery&quot;]
-    CLUSTER[&quot;crates/qm-cluster&lt;br/&gt;NATS·调度·迁移&quot;]
-    COMMON[&quot;crates/qm-common&lt;br/&gt;Config·Log·Storage·Error&quot;]
-    WBRTC[&quot;webrtc-rs&lt;br/&gt;(外部依赖, feature=webrtc)&quot;]
+    APP["demos/qm-demo<br/>(可执行: CLI/Hub/interop)"]
+    MEDIA["crates/qm-media<br/>PeerConnection·RTP·Codec·MCU·AI"]
+    SIGNAL["crates/qm-signaling<br/>WS信令·JWT·房间·ICE网关·SIP"]
+    SFU["crates/qm-sfu<br/>Router·Forwarding·BWE·Simulcast·E2EE·Recovery"]
+    CLUSTER["crates/qm-cluster<br/>NATS·调度·迁移"]
+    COMMON["crates/qm-common<br/>Config·Log·Storage·Error"]
+    WBRTC["webrtc-rs<br/>(外部依赖, feature=webrtc)"]
 
-    APP --&gt; MEDIA
-    APP --&gt; SIGNAL
-    APP --&gt; SFU
-    APP --&gt; CLUSTER
-    APP --&gt; COMMON
-    MEDIA --&gt; COMMON
-    MEDIA -.-&gt;|&quot;feature=webrtc&quot;| WBRTC
-    SIGNAL --&gt; COMMON
-    SFU --&gt; COMMON
-    CLUSTER --&gt; COMMON
+    APP --> MEDIA
+    APP --> SIGNAL
+    APP --> SFU
+    APP --> CLUSTER
+    APP --> COMMON
+    MEDIA --> COMMON
+    MEDIA -.->|"feature=webrtc"| WBRTC
+    SIGNAL --> COMMON
+    SFU --> COMMON
+    CLUSTER --> COMMON
 </div></div>
 <p><strong>分层规则</strong>：<code>qm-common</code> 是唯一叶子依赖；<code>qm-media</code> 通过 feature <code>webrtc</code> 可选依赖 webrtc-rs（默认关闭，零外部 C 工具链）；<code>qm-sfu</code> <strong>不依赖 webrtc-rs</strong>（纯转发逻辑，可独立测试）。</p>
 <h3 id="3-3-数据面-vs-控制面">3.3 数据面 vs 控制面</h3>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-lr-8">
+<div class="diag"><div class="mermaid">
 flowchart LR
-    subgraph Control[&quot;控制面（信令）&quot;]
+    subgraph Control["控制面（信令）"]
         WS[WS 信令 qm-signaling]
         AUTH[JWT 鉴权 auth.rs]
         ROOM[房间管理 rooms.rs]
         ICEGW[ICE 网关 ice_gateway.rs]
     end
-    subgraph Data[&quot;数据面（媒体）&quot;]
+    subgraph Data["数据面（媒体）"]
         HUB[Hub 转发 qm-demo/hub.rs]
         SFU[SFU 转发 qm-sfu]
         MCU[MCU 混流 qm-media/mcu_engine]
         PC[PeerConnection webrtc-rs]
     end
-    WS --&gt; ROOM
-    AUTH --&gt; ROOM
-    ICEGW --&gt; PC
-    PC --&gt; HUB
-    HUB --&gt;|&quot;--sfu&quot;| SFU
-    HUB --&gt;|&quot;--mcu&quot;| MCU
+    WS --> ROOM
+    AUTH --> ROOM
+    ICEGW --> PC
+    PC --> HUB
+    HUB -->|"--sfu"| SFU
+    HUB -->|"--mcu"| MCU
 </div></div>
 <p><strong>核心切换点</strong>：<code>Hub</code>（<code>demos/qm-demo/src/hub.rs</code>）的 <code>with_mcu</code> 标志——<code>true</code> 时把帧喂给 <code>McuEngine::feed_video</code>（MCU 主路径），<code>false</code> 时走 <code>Forwarding</code> 转发（SFU 主路径）。由 CLI <code>--sfu</code>/<code>--mcu</code> 决定。</p>
 <hr />
@@ -561,12 +561,12 @@ flowchart LR
 <h2 id="4-1-qm-common-公共基础">4.1 <code>qm-common</code> — 公共基础</h2>
 <h3 id="4-1-1-配置加载-config-rs">4.1.1 配置加载（<code>config.rs</code>）</h3>
 <p><code>AppConfig</code>（顶层，9 段配置）通过<strong>三级合并</strong>加载，优先级：<strong>代码默认值 &lt; 环境变量（<code>QM_</code> 前缀）&lt; <code>config.toml</code>/<code>local.json</code> 文件</strong>：</p>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-lr-9">
+<div class="diag"><div class="mermaid">
 flowchart LR
-    D[代码默认值&lt;br/&gt;AppConfig::default] --&gt; C[合并]
-    E[环境变量 QM_*&lt;br/&gt;from_env] --&gt; C
-    F[配置文件&lt;br/&gt;default.toml + local.json] --&gt; C
-    C --&gt; OUT[最终 AppConfig]
+    D[代码默认值<br/>AppConfig::default] --> C[合并]
+    E[环境变量 QM_*<br/>from_env] --> C
+    F[配置文件<br/>default.toml + local.json] --> C
+    C --> OUT[最终 AppConfig]
 </div></div>
 <p>关键函数：<code>AppConfig::from_env()</code> → <code>AppConfig::load_toml()</code> → <code>AppConfig::init()</code>（<code>config::init(&amp;dir)</code>，默认目录 <code>./config</code>）。</p>
 <blockquote>
@@ -581,7 +581,7 @@ flowchart LR
 <h2 id="4-2-qm-signaling-信令与房间">4.2 <code>qm-signaling</code> — 信令与房间</h2>
 <h3 id="4-2-1-websocket-信令协议-ws-rs">4.2.1 WebSocket 信令协议（<code>ws.rs</code>）</h3>
 <p>JSON 报文核心字段（<code>WsRequest</code>）：<code>t</code>（类型）、<code>room</code>、<code>peer</code>、<code>to</code>、<code>sdp</code>、<code>kind</code>、<code>candidate</code>、<code>seq</code>。消息类型：</p>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-tb-10">
+<div class="diag"><div class="mermaid">
 flowchart TB
     subgraph 信令消息类型
     M1[hello / hello-ack]
@@ -717,24 +717,24 @@ pub struct McuEngine { /* ffmpeg 子进程、输入/输出端口、out_frames �
 <p><strong>VP8 关键帧探测闸门（根因修复，务必理解）</strong>：</p>
 <p>ffmpeg <code>-f rtp</code> 要在探测期收到<strong>关键帧</strong>才能解出流宽高（否则报 <code>Could not find codec parameters ... unspecified size</code>），且该结论在探测期结束不可逆；xstack 拿不到尺寸 → <code>Error initializing filters</code> → 合成永久停摆。单输入 <code>[0:v]copy</code> 不需要尺寸能出帧，掩盖了该问题。</p>
 <p><strong>修复</strong>：加 <code>vp8_is_keyframe</code>（VP8 payload 首字节 bit0 = P 位）闸门——探测期内每个 slot <strong>只放行第一个关键帧、丢弃增量帧</strong>，保证 ffmpeg 在每个输入上看到的第一个包必是关键帧。</p>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-tb-11">
+<div class="diag"><div class="mermaid">
 flowchart TB
-    A[RTP 包到达 slot] --&gt; B{探测期内?}
-    B --&gt;|否| F[直接写入 slot 端口]
-    B --&gt;|是| C{该 slot 已见关键帧?}
-    C --&gt;|是| D[丢弃增量帧]
-    C --&gt;|否| E{vp8_is_keyframe?}
-    E --&gt;|是| F
-    E --&gt;|否| D
+    A[RTP 包到达 slot] --> B{探测期内?}
+    B -->|否| F[直接写入 slot 端口]
+    B -->|是| C{该 slot 已见关键帧?}
+    C -->|是| D[丢弃增量帧]
+    C -->|否| E{vp8_is_keyframe?}
+    E -->|是| F
+    E -->|否| D
 </div></div>
 <p><strong>数据流（MCU 模式）</strong>：</p>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-lr-12">
+<div class="diag"><div class="mermaid">
 flowchart LR
-    A[&quot;浏览器 A&lt;br/&gt;VP8 RTP&quot;] --&gt;|&quot;UDP:16000&quot;| FF[ffmpeg 混流]
-    B[&quot;浏览器 B&lt;br/&gt;VP8 RTP&quot;] --&gt;|&quot;UDP:16002&quot;| FF
-    FF --&gt;|&quot;解码→xstack 合成→libvpx 重编码&quot;| OUT[&quot;UDP:16500&lt;br/&gt;单路合成 RTP&quot;]
-    OUT --&gt; RUST[Rust UdpSocket 读回]
-    RUST --&gt;|&quot;write_rtp 广播&quot;| SUB[所有订阅者]
+    A["浏览器 A<br/>VP8 RTP"] -->|"UDP:16000"| FF[ffmpeg 混流]
+    B["浏览器 B<br/>VP8 RTP"] -->|"UDP:16002"| FF
+    FF -->|"解码→xstack 合成→libvpx 重编码"| OUT["UDP:16500<br/>单路合成 RTP"]
+    OUT --> RUST[Rust UdpSocket 读回]
+    RUST -->|"write_rtp 广播"| SUB[所有订阅者]
 </div></div>
 <p><strong>已修复的三个根因</strong>（记录在案，防止回退）：</p>
 <ol>
@@ -861,18 +861,18 @@ flowchart LR
 </tr>
 </tbody>
 </table>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-lr-13">
+<div class="diag"><div class="mermaid">
 flowchart LR
-    subgraph Cluster[&quot;NATS 集群&quot;]
+    subgraph Cluster["NATS 集群"]
         N1[node-1 8080/8081]
         N2[node-2 8082/18081]
         N3[listener-1 旁听分发]
     end
-    N1 &lt;--&gt;|&quot;hb.* 心跳 5s&quot;| N2
-    N2 &lt;--&gt;|&quot;hb.*&quot;| N3
-    N3 &lt;--&gt;|&quot;hb.*&quot;| N1
-    N1 --&gt;|&quot;room.migrate&quot;| N2
-    N2 --&gt;|&quot;room.replicate&quot;| N3
+    N1 <-->|"hb.* 心跳 5s"| N2
+    N2 <-->|"hb.*"| N3
+    N3 <-->|"hb.*"| N1
+    N1 -->|"room.migrate"| N2
+    N2 -->|"room.replicate"| N3
 </div></div>
 <p><strong>故障迁移时序</strong>：心跳间隔 5s × 判死阈值 2 次 = 判死窗口 10s → <code>failover_target_secs=10</code> 迁移 → <code>join_target_secs=30</code> 加入。</p>
 <h2 id="4-6-demos-qm-demo-可执行入口">4.6 <code>demos/qm-demo</code> — 可执行入口</h2>
@@ -966,43 +966,43 @@ flowchart LR
 <hr />
 <h2 id="5-关键数据流与调用链">5. 关键数据流与调用链</h2>
 <h3 id="5-1-浏览器接入-sfu-信令流">5.1 浏览器接入（SFU/信令流）</h3>
-<div class="diag"><div class="mermaid" id="mermaid-sequencediagram-14">
+<div class="diag"><div class="mermaid">
 sequenceDiagram
     autonumber
     participant B as 浏览器(RTCPeerConnection)
     participant S as qm-signaling(WS信令+ICE网关)
     participant H as Hub(转发)
     participant SFU as qm-sfu(转发)
-    B-&gt;&gt;S: join(room) / offer(SDP)
-    S-&gt;&gt;B: joined / offer(SDP)广播
-    B-&gt;&gt;S: ice-candidate
-    S-&gt;&gt;B: ice-candidate(经ice_dispatch路由)
+    B->>S: join(room) / offer(SDP)
+    S->>B: joined / offer(SDP)广播
+    B->>S: ice-candidate
+    S->>B: ice-candidate(经ice_dispatch路由)
     Note over B,S: ICE+DTLS 收敛
-    B-&gt;&gt;S: 媒体包(VP8 RTP over SRTP/UDP)
-    S-&gt;&gt;H: BrowserNode.payload_cb
-    H-&gt;&gt;SFU: Forwarding.forward
-    SFU-&gt;&gt;H: 帧转发给订阅者
-    H-&gt;&gt;B: write_rtp
+    B->>S: 媒体包(VP8 RTP over SRTP/UDP)
+    S->>H: BrowserNode.payload_cb
+    H->>SFU: Forwarding.forward
+    SFU->>H: 帧转发给订阅者
+    H->>B: write_rtp
 </div></div>
 <h3 id="5-2-1-1-互通-interop-模式">5.2 1:1 互通（interop 模式）</h3>
-<div class="diag"><div class="mermaid" id="mermaid-sequencediagram-15">
+<div class="diag"><div class="mermaid">
 sequenceDiagram
     autonumber
     participant A as PeerConnection A
     participant G as run_interop_session
     participant B as PeerConnection B
-    A-&gt;&gt;G: new_pair_with_config(streams)
-    G-&gt;&gt;A: negotiate(offer/answer)
-    G-&gt;&gt;B: negotiate
-    G-&gt;&gt;A: exchange_candidates_until_connected
-    G-&gt;&gt;B: exchange_candidates_until_connected
+    A->>G: new_pair_with_config(streams)
+    G->>A: negotiate(offer/answer)
+    G->>B: negotiate
+    G->>A: exchange_candidates_until_connected
+    G->>B: exchange_candidates_until_connected
     Note over A,B: both_connected() = ICE+DTLS 建立
-    A-&gt;&gt;B: 媒体帧(Vp8/Opus)
-    B-&gt;&gt;A: 媒体帧
-    G--&gt;&gt;A: 报告task打印PeerConnectionReport
+    A->>B: 媒体帧(Vp8/Opus)
+    B->>A: 媒体帧
+    G-->>A: 报告task打印PeerConnectionReport
 </div></div>
 <h3 id="5-3-mcu-混流-mcu-模式">5.3 MCU 混流（<code>--mcu</code> 模式）</h3>
-<div class="diag"><div class="mermaid" id="mermaid-sequencediagram-16">
+<div class="diag"><div class="mermaid">
 sequenceDiagram
     autonumber
     participant A as 参与者 A
@@ -1011,29 +1011,29 @@ sequenceDiagram
     participant E as McuEngine
     participant F as ffmpeg
     participant Sub as 订阅者
-    A-&gt;&gt;H: frame
-    B-&gt;&gt;H: frame
-    H-&gt;&gt;E: feed_video(slot0 / slot1)
-    E-&gt;&gt;F: 写 UDP:16000 / 16002
-    F-&gt;&gt;F: 解码→xstack→libvpx重编码
-    F-&gt;&gt;E: UDP:16500 合成RTP
-    E-&gt;&gt;Sub: write_rtp 广播单路合成流
+    A->>H: frame
+    B->>H: frame
+    H->>E: feed_video(slot0 / slot1)
+    E->>F: 写 UDP:16000 / 16002
+    F->>F: 解码→xstack→libvpx重编码
+    F->>E: UDP:16500 合成RTP
+    E->>Sub: write_rtp 广播单路合成流
 </div></div>
 <h3 id="5-4-集群房间迁移-故障转移">5.4 集群房间迁移（故障转移）</h3>
-<div class="diag"><div class="mermaid" id="mermaid-sequencediagram-17">
+<div class="diag"><div class="mermaid">
 sequenceDiagram
     autonumber
     participant M as node-1(主)
     participant N as node-2(从)
     participant B as NATS Bus
     loop 心跳 5s
-        M-&gt;&gt;B: publish hb.node-1
-        N-&gt;&gt;B: publish hb.node-2
+        M->>B: publish hb.node-1
+        N->>B: publish hb.node-2
     end
-    M-&gt;&gt;B: publish hb.node-1 (异常停止)
-    N-&gt;&gt;B: 判死(10s) 未收到node-1心跳
-    N-&gt;&gt;B: publish room.migrate
-    N-&gt;&gt;N: Cascade.migrate_room(claim/release/replicate)
+    M->>B: publish hb.node-1 (异常停止)
+    N->>B: 判死(10s) 未收到node-1心跳
+    N->>B: publish room.migrate
+    N->>N: Cascade.migrate_room(claim/release/replicate)
 </div></div>
 <hr />
 <h2 id="6-webrtc-在本项目中的实现方式">6. WebRTC 在本项目中的实现方式</h2>

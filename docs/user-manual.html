@@ -129,7 +129,7 @@
 <a class="lv2" href="#9-2-端口速查">9.2 端口速查</a></aside>
   <main><h1 id="quickmeet-用户手册">QuickMeet 用户手册</h1>
 <blockquote>
-<p>版本：v2.0（全面重写） · 适用代码：<code>F:\src\QuickMeet</code> 当前主干
+<p>版本：v2.0（全面重写） · 适用代码：当前主干
 配套：本手册是<strong>使用视角</strong>权威说明，覆盖①快速上手、②全部配置项与示例、③各类应用场景、④部署与验证，全部配 Mermaid 图示。架构/WebRTC 原理见 <a href="architecture-manual.html">架构手册</a>。</p>
 </blockquote>
 <hr />
@@ -175,15 +175,15 @@
 </tbody>
 </table>
 <h3 id="1-2-三种运行方式">1.2 三种运行方式</h3>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-tb-1">
+<div class="diag"><div class="mermaid">
 flowchart TB
-    A[源码: F:\\src\\QuickMeet] --&gt; B{cargo 构建}
-    B --&gt;|&quot;方式A: cargo build --release&quot;| C[./target/release/qm-demo&lt;br/&gt;秒级 codec 报告]
-    B --&gt;|&quot;方式B: cargo test --workspace&quot;| D[全量回归 260+ 测试]
-    B --&gt;|&quot;方式C: cargo build --features webrtc&quot;| E[./target/debug/qm-demo&lt;br/&gt;--interop 互通验证]
+    A[源码: F:\\src\\QuickMeet] --> B{cargo 构建}
+    B -->|"方式A: cargo build --release"| C[./target/release/qm-demo<br/>秒级 codec 报告]
+    B -->|"方式B: cargo test --workspace"| D[全量回归 260+ 测试]
+    B -->|"方式C: cargo build --features webrtc"| E[./target/debug/qm-demo<br/>--interop 互通验证]
 </div></div>
 <p><strong>方式 A — 快速 codec 报告</strong>（默认，无 webrtc）：</p>
-<pre><code class="language-bash">cd F:\src\QuickMeet
+<pre><code class="language-bash">cd &lt;quickmeet&gt;
 cargo build --release
 ./target/release/qm-demo --frames 20 --json-report
 # → 原子写入 {storage.data_dir}/codec-report.json
@@ -205,12 +205,12 @@ cargo build --release
 <hr />
 <h2 id="2-配置总览">2. 配置总览</h2>
 <h3 id="2-1-加载顺序">2.1 加载顺序</h3>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-lr-2">
+<div class="diag"><div class="mermaid">
 flowchart LR
-    A[config/default.toml] --&gt; M[合并]
-    B[config/local.json&lt;br/&gt;存在才加载] --&gt; M
-    C[环境变量 QM_*] --&gt; M
-    M --&gt; OUT[最终配置 AppConfig]
+    A[config/default.toml] --> M[合并]
+    B[config/local.json<br/>存在才加载] --> M
+    C[环境变量 QM_*] --> M
+    M --> OUT[最终配置 AppConfig]
 </div></div>
 <p><strong>优先级</strong>：代码默认值 &lt; <code>config/default.toml</code> &lt; <code>config/local.json</code>（现场覆盖）&lt; 环境变量 <code>QM_*</code>。</p>
 <blockquote>
@@ -813,9 +813,9 @@ min_tls_version = &quot;1.3&quot;
 <h2 id="4-网络与穿透">4. 网络与穿透</h2>
 <h3 id="4-1-私有化默认-内网直连">4.1 私有化默认（内网直连）</h3>
 <p>默认 <code>[ice] stun_urls=[]</code>，<strong>只留 host candidate</strong>（<code>peer_connection.rs</code> 注释）。适用于同网段内网客户端：</p>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-lr-3">
+<div class="diag"><div class="mermaid">
 flowchart LR
-    A[客户端 192.168.0.x] --&gt;|&quot;host candidate 直连&quot;| Q[QuickMeet 192.168.0.10:8080]
+    A[客户端 192.168.0.x] -->|"host candidate 直连"| Q[QuickMeet 192.168.0.10:8080]
 </div></div>
 <h3 id="4-2-跨-nat-接入-stun-turn-quickrelay">4.2 跨 NAT 接入（STUN/TURN/QuickRelay）</h3>
 <p>配置 <code>[ice]</code> 段注入 STUN/TURN：</p>
@@ -826,12 +826,12 @@ turn_username = &quot;quickmeet&quot;
 turn_credential = &quot;turn-secret&quot;
 force_relay = false
 </code></pre>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-lr-4">
+<div class="diag"><div class="mermaid">
 flowchart LR
-    A[外网客户端&lt;br/&gt;NAT 后] --&gt;|&quot;srflx: STUN 发现映射&quot;| STUN[STUN 10.0.0.100]
-    A --&gt;|&quot;relay 兜底&quot;| TURN[TURN 10.0.0.100]
-    STUN --&gt;|&quot;候选交换&quot;| Q[QuickMeet]
-    TURN --&gt;|&quot;中转&quot;| Q
+    A[外网客户端<br/>NAT 后] -->|"srflx: STUN 发现映射"| STUN[STUN 10.0.0.100]
+    A -->|"relay 兜底"| TURN[TURN 10.0.0.100]
+    STUN -->|"候选交换"| Q[QuickMeet]
+    TURN -->|"中转"| Q
 </div></div>
 <blockquote>
 <p>对接 QuickRelay 时通过 <code>[ice]</code> 配置 + 动态签发 Ephemeral TURN 凭证；QuickRelay STUN 建连实测 0.44s。</p>
@@ -844,17 +844,17 @@ force_relay = true
 <hr />
 <h2 id="5-应用场景与操作指南">5. 应用场景与操作指南</h2>
 <h3 id="5-1-场景总览">5.1 场景总览</h3>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-tb-5">
+<div class="diag"><div class="mermaid">
 flowchart TB
-    S1[1:1 点对点互通] --&gt; Q[QuickMeet]
-    S2[多人会议 SFU 转发] --&gt; Q
-    S3[多人会议 MCU 混流] --&gt; Q
-    S4[屏幕共享/白板/投票] --&gt; Q
-    S5[SIP 电话互通] --&gt; Q
-    S6[集群横向扩展] --&gt; Q
-    S7[录制 + AI 纪要] --&gt; Q
-    S8[外网穿透接入] --&gt; Q
-    S9[E2EE 加密会议] --&gt; Q
+    S1[1:1 点对点互通] --> Q[QuickMeet]
+    S2[多人会议 SFU 转发] --> Q
+    S3[多人会议 MCU 混流] --> Q
+    S4[屏幕共享/白板/投票] --> Q
+    S5[SIP 电话互通] --> Q
+    S6[集群横向扩展] --> Q
+    S7[录制 + AI 纪要] --> Q
+    S8[外网穿透接入] --> Q
+    S9[E2EE 加密会议] --> Q
 </div></div>
 <h3 id="5-2-场景一-1-1-点对点互通验证-interop">5.2 场景一：1:1 点对点互通验证（<code>--interop</code>）</h3>
 <p><strong>用途</strong>：验证 webrtc-rs 与浏览器互通、ICE/DTLS 建连。</p>
@@ -918,15 +918,15 @@ cargo build --release --features webrtc
 <p><code>--mcu</code> 仅在 <code>--interop</code> 生效时启用（见 <code>main.rs</code> feature 门控）；MCU 模式下视频包<strong>不再透传</strong>，只喂给 ffmpeg，引擎输出的单路合成流是浏览器收到的唯一视频轨。</p>
 </blockquote>
 <p><strong>布局</strong>（<code>McuLayout</code>）：<code>SideBySide</code>（2 路）、<code>Grid2x2</code>（4 路）、<code>Grid3x3</code>（9 路）、<code>SpeakerSpotlight</code>（4 路+演讲者）。</p>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-lr-6">
+<div class="diag"><div class="mermaid">
 flowchart LR
-    A[&quot;参与者 A&lt;br/&gt;VP8 RTP&quot;] --&gt;|&quot;UDP:16000&quot;| FF[ffmpeg xstack 合成]
-    B[&quot;参与者 B&lt;br/&gt;VP8 RTP&quot;] --&gt;|&quot;UDP:16002&quot;| FF
-    C[&quot;参与者 C&quot;] --&gt;|&quot;UDP:16004&quot;| FF
-    FF --&gt;|&quot;单路合成&lt;br/&gt;UDP:16500&quot;| OUT[浏览器收到唯一视频轨]
+    A["参与者 A<br/>VP8 RTP"] -->|"UDP:16000"| FF[ffmpeg xstack 合成]
+    B["参与者 B<br/>VP8 RTP"] -->|"UDP:16002"| FF
+    C["参与者 C"] -->|"UDP:16004"| FF
+    FF -->|"单路合成<br/>UDP:16500"| OUT[浏览器收到唯一视频轨]
 </div></div>
 <p><strong>调用时序</strong>：</p>
-<div class="diag"><div class="mermaid" id="mermaid-sequencediagram-7">
+<div class="diag"><div class="mermaid">
 sequenceDiagram
     autonumber
     participant A as 参与者 A
@@ -935,15 +935,15 @@ sequenceDiagram
     participant E as McuEngine
     participant F as ffmpeg 混流进程
     participant Sub as 订阅者
-    A-&gt;&gt;H: 上报 VP8 帧(payload_cb)
-    B-&gt;&gt;H: 上报 VP8 帧
-    H-&gt;&gt;E: feed_video slot0
-    H-&gt;&gt;E: feed_video slot1
-    E-&gt;&gt;E: ensure_engine() 按 active_slot_signature 拉起/重建
-    E-&gt;&gt;F: 写 UDP:16000 / 16002(探测期关键帧闸门)
-    F-&gt;&gt;F: 解码→xstack 合成→libvpx 重编码
-    F-&gt;&gt;E: UDP:16500 单路合成 RTP
-    E-&gt;&gt;Sub: write_rtp 广播唯一合成视频轨
+    A->>H: 上报 VP8 帧(payload_cb)
+    B->>H: 上报 VP8 帧
+    H->>E: feed_video slot0
+    H->>E: feed_video slot1
+    E->>E: ensure_engine() 按 active_slot_signature 拉起/重建
+    E->>F: 写 UDP:16000 / 16002(探测期关键帧闸门)
+    F->>F: 解码→xstack 合成→libvpx 重编码
+    F->>E: UDP:16500 单路合成 RTP
+    E->>Sub: write_rtp 广播唯一合成视频轨
     Note over E,F: 若 out_frames 未增长 → 每 2s 发 PLI 请求关键帧
 </div></div>
 <p><strong>验证</strong>：<code>McuEngine::output_frames()</code> 运行时计数；e2e 测试打印 <code>"MCU 闭环：合成输出 {} 帧（引擎计数 {}），slot0 已喂 {} 包"</code>。</p>
@@ -959,11 +959,11 @@ sequenceDiagram
 <pre><code class="language-bash"># 每节点
 ./target/release/qm-demo --cluster --bind 192.168.0.10
 </code></pre>
-<div class="diag"><div class="mermaid" id="mermaid-flowchart-lr-8">
+<div class="diag"><div class="mermaid">
 flowchart LR
-    N1[node-1 8080/8081] &lt;--&gt;|&quot;hb 5s&quot;| B[NATS qm-nats:4222]
-    N2[node-2 8082/18081] &lt;--&gt;|&quot;hb 5s&quot;| B
-    N3[listener-1] &lt;--&gt;|&quot;hb 5s&quot;| B
+    N1[node-1 8080/8081] <-->|"hb 5s"| B[NATS qm-nats:4222]
+    N2[node-2 8082/18081] <-->|"hb 5s"| B
+    N3[listener-1] <-->|"hb 5s"| B
 </div></div>
 <p><strong>判死/迁移</strong>：心跳 5s × 判死 2 次 = 10s 窗口 → 故障迁移 10s → 加入 30s。</p>
 <h3 id="5-8-场景七-录制-ai-纪要">5.8 场景七：录制 + AI 纪要</h3>
@@ -1075,16 +1075,16 @@ grace_secs = 300               # 空房 5 分钟回收
 </tbody>
 </table>
 <h3 id="7-2-web-接入流程">7.2 Web 接入流程</h3>
-<div class="diag"><div class="mermaid" id="mermaid-sequencediagram-9">
+<div class="diag"><div class="mermaid">
 sequenceDiagram
     participant U as 用户
     participant S as SDK quickmeet-sdk.js
     participant R as 会议室 RTCPeerConnection
-    U-&gt;&gt;S: join(room, token)
-    S-&gt;&gt;R: new RTCPeerConnection(iceServers)
-    R-&gt;&gt;S: offer/answer SDP
-    S-&gt;&gt;R: ICE 候选交换
-    R-&gt;&gt;R: 媒体收发
+    U->>S: join(room, token)
+    S->>R: new RTCPeerConnection(iceServers)
+    R->>S: offer/answer SDP
+    S->>R: ICE 候选交换
+    R->>R: 媒体收发
 </div></div>
 <hr />
 <h2 id="8-排错速查表">8. 排错速查表</h2>
