@@ -124,3 +124,19 @@ turn_urls = []
 turn_username = ""
 turn_credential = ""
 force_relay = false
+#
+# ---- 公网参会场景（TURN 临时凭证，密钥不下发浏览器）----
+# 参会端在公网、SFU 部署在带公网 IP 的服务器时，填以下字段即可，
+# 浏览器零配置接入：后端按 static_auth_secret 用 HMAC-SHA1 为每个会话
+# 签发一次性凭证，经 /session/register 响应的 iceServers 下发，密钥
+# 永不进入浏览器页面。
+#
+#   stun_urls = ["stun:120.48.95.95:3478"]
+#   turn_urls = ["turn:120.48.95.95:5349?transport=tcp"]
+#   # QuickRelay 的 static-auth-secret（48 hex），与 coturn use-auth-secret 等价
+#   static_auth_secret = "<48-hex-密钥>"
+#   turn_ttl = 600          # 临时凭证有效期（秒），0 = 默认 600
+#   turn_realm = "quickrelay"
+#
+# 注意：TURN over TLS 需放通 TCP 5349；内网部署（Epic 约束 3）保持本段
+# 全空，iceServers 恒为空数组，走 host candidate 直连，不接触公网 STUN/TURN。
