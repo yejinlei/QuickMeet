@@ -72,6 +72,14 @@ pub struct IceSettings {
     pub turn_realm: String,
     /// 是否强制仅使用 TURN 中继候选（`iceTransportPolicy: "relay"`）。
     pub force_relay: bool,
+    /// 是否显式允许公网 STUN/TURN 地址（默认 `false`）。
+    ///
+    /// 私有化部署硬约束：STUN/TURN 服务器地址必须落在 `[network] cidrs`
+    /// 内网段内，公网地址启动时会被 [`IceSettings::validate`] 拦截。
+    /// 若你在公网 IP 上部署了 QuickRelay/coturn（如 `turn:120.48.95.95:5349`），
+    /// 需要显式设 `allow_public = true` 才能放行 —— 这是对「数据出域」风险的
+    /// 显式声明，请确保部署方理解并接受该风险。
+    pub allow_public: bool,
 }
 
 impl IceSettings {
@@ -134,6 +142,10 @@ impl IceSettings {
                 return Err(Error::config(format!("ice URL 缺少 host: {url}")));
             }
             if let Some(ip) = host.parse::<std::net::IpAddr>().ok() {
+                // `allow_public` 显式放行公网（用户自担数据出域风险）。
+                if self.allow_public {
+                    continue;
+                }
                 if !ip.is_loopback() {
                     Error::ensure_private_host(ip, allowlist)?;
                 }
@@ -956,6 +968,7 @@ fn known_section(section: &str, field: &str) -> bool {
                     | "turn_ttl"
                     | "turn_realm"
                     | "force_relay"
+                    | "allow_public"
             )
     )
 }
@@ -1035,6 +1048,26 @@ mod tests {
         let cfg = AppConfig::default();
         assert!(cfg.ice.stun_urls.is_empty() && cfg.ice.turn_urls.is_empty());
         assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn ice_validate_allow_public_permits_public_turn() {
+        // 显式 `allow_public = true` 时放行公网 STUN/TURN（如部署在公网 IP 上的 QuickRelay）。
+        let mut cfg = AppConfig::default();
+        cfg.ice.allow_public = true;
+        cfg.ice.stun_urls = vec!["stun:120.48.95.95:3478".into()];
+        cfg.ice.turn_urls = vec!["turn:120.48.95.95:5349?transport=tcp".into()];
+        assert!(cfg.validate().is_ok(), "allow_public=true 必须放行公网 STUN/TURN");
+        // 关掉开关后同一配置必须被拒 —— 开关是显式声明，不是默认行为。
+        cfg.ice.allow_public = false;
+        assert!(cfg.validate().is_err(), "allow_public=false 必须拒绝公网 STUN/TURN");
+    }
+
+    #[test]
+    fn allow_public_defaults_to_false() {
+        // 默认拒绝：未显式开启时公网地址必须被拦。
+        let cfg = AppConfig::default();
+        assert!(!cfg.ice.allow_public);
     }
 
     #[test]
