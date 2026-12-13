@@ -1360,7 +1360,7 @@
 
   async function connectViaIceGateway() {
     const gw = state.serverUrl;
-    const iceServers = buildIceServers();
+    let iceServers = buildIceServers();
     $('pillConn').textContent = 'ICE: 正在连接 SFU...';
     try {
       const resp = await fetch(`${gw}/session/register`, {
@@ -1379,6 +1379,12 @@
         );
       }
       if (!reg.sid) throw new Error(reg.error || reg.note || '会话注册失败');
+      // 网关按 config.ice 签发的 ICE servers（含 QuickRelay 临时凭证）优先；
+      // 只有后端没给（内网直连）才用本地手动填写。
+      if (Array.isArray(reg.iceServers) && reg.iceServers.length) {
+        iceServers = reg.iceServers;
+        toast(`网关已下发 ${iceServers.length} 个 ICE server（含 TURN 临时凭证）`);
+      }
       state.sid = reg.sid;
       if (Array.isArray(reg.peers) && reg.peers.length) {
         toast(`已发现同房间对端 ${reg.peers.length} 个，正在自动配对…`);
