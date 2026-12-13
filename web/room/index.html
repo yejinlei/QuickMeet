@@ -745,8 +745,15 @@
         <summary>高级网络配置 (网关地址 / QuickRelay STUN &amp; TURN / 房间密码)</summary>
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
           <input id="inpServerUrl" class="input-box" placeholder="服务端地址，默认自动识别当前域名">
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <input id="inpIceUrl" class="input-box" placeholder="STUN/TURN，可多行（例 turn:120.48.95.95:3478?transport=udp）">
+            <div class="field-row">
+              <input id="inpTurnUser" class="input-box" placeholder="TURN 用户名（用 TURN 时必填）">
+              <input id="inpTurnCred" type="password" class="input-box" placeholder="TURN 密码 (credential)">
+            </div>
+          </div>
           <div class="field-row">
-            <input id="inpIceUrl" class="input-box" placeholder="STUN/TURN (例 stun:127.0.0.1:3478)">
+            <span style="visibility:hidden"><input class="input-box"></span>
             <input id="inpRoomPass" type="password" class="input-box" placeholder="房间密码 (选填)">
           </div>
         </div>
@@ -1328,9 +1335,32 @@
     }
   };
 
+  function buildIceServers() {
+    // 把「STUN/TURN 地址 + TURN 用户名/密码」拼成标准 RTCPeerConnection.iceServers。
+    // TURN 必须带 username/credential（coturn/QuickRelay 的 long-term 或
+    // HMAC 临时凭证），只填地址浏览器会直接拒绝 —— 公网参会时这条链路上不去。
+    const raw = $('inpIceUrl').value.trim();
+    if (!raw) return [];
+    const user = $('inpTurnUser').value.trim();
+    const cred = $('inpTurnCred').value;
+    const servers = [];
+    for (const line of raw.split(/[\n,;]+/)) {
+      const url = line.trim();
+      if (!url) continue;
+      const m = url.match(/^(stuns?|turns?):/i);
+      if (!m) continue;
+      if (/^turns?:/i.test(url)) {
+        servers.push({ urls: [url], username: user, credential: cred });
+      } else {
+        servers.push({ urls: [url] });
+      }
+    }
+    return servers;
+  }
+
   async function connectViaIceGateway() {
     const gw = state.serverUrl;
-    const iceUrl = $('inpIceUrl').value.trim();
+    const iceServers = buildIceServers();
     $('pillConn').textContent = 'ICE: 正在连接 SFU...';
     try {
       const resp = await fetch(`${gw}/session/register`, {
@@ -1355,7 +1385,7 @@
       }
 
       const pc = new RTCPeerConnection({
-        iceServers: iceUrl ? [{ urls: [iceUrl] }] : [],
+        iceServers: iceServers,
       });
       state.pc = pc;
 
@@ -1460,13 +1490,13 @@
   }
 
   async function connectViaSignaling() {
-    const iceUrl = $('inpIceUrl').value.trim();
+    const iceServers = buildIceServers();
     const wsUrl = state.serverUrl.replace(/^http/, 'ws') + '/ws';
     state.qmClient = new QuickMeetClient({
       signalingUrl: wsUrl,
       roomId: state.room,
       userId: state.displayName,
-      iceServers: iceUrl ? [{ urls: [iceUrl] }] : [],
+      iceServers: iceServers,
       onTrack: (ev) => {
         upsertPeerTile({
           id: 'remote-ws',
