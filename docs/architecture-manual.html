@@ -841,11 +841,11 @@ flowchart TB
 <div class="diag"><div class="mermaid">
 flowchart LR
     subgraph T["config/default.toml 的 [ice] 段"]
-        F1["stun_urls = [&quot;stun:120.48.95.95:3478&quot;]<br/>STUN 打洞"]
-        F2["turn_urls = [&quot;turn:120.48.95.95:5349?transport=tcp&quot;]<br/>TURN over TLS 中继"]
-        F3["static_auth_secret = &quot;&lt;48-hex&gt;&quot;<br/>HMAC-SHA1 临时凭证密钥"]
+        F1["stun_urls = [#quot;stun:120.48.95.95:3478#quot;]<br/>STUN 打洞"]
+        F2["turn_urls = [#quot;turn:120.48.95.95:5349?transport=tcp#quot;]<br/>TURN over TLS 中继"]
+        F3["static_auth_secret = #quot;#lt;48-hex#gt;#quot;<br/>HMAC-SHA1 临时凭证密钥"]
         F4["turn_ttl = 600<br/>临时凭证有效期（秒），0=默认600"]
-        F5["turn_realm = &quot;quickrelay&quot;<br/>TURN realm"]
+        F5["turn_realm = #quot;quickrelay#quot;<br/>TURN realm"]
     end
     E["ephemeral_enabled()<br/>static_auth_secret 非空<br/>→ 启用临时凭证"]
     F1 --> E
@@ -1026,7 +1026,7 @@ turn_realm = "quickrelay"</code></pre>
 <p><code>verify()</code> 解析 <code>Bearer</code> token，校验 <code>iss/aud/exp</code>；<code>check_subject_domain</code> 校验 <code>sub</code> 域名白名单。<code>Identity{user_id,display_name,domain,role}</code>。<code>jwt_active=false</code> 跳过（开发模式）。</p>
 <div class="diag"><div class="mermaid">
 flowchart TB
-    REQ(["HTTP 请求<br/>Authorization: Bearer <token>"]) --> ACT{"jwt_active ?"}
+    REQ(["HTTP 请求<br/>Authorization: Bearer #lt;token#gt;"]) --> ACT{"jwt_active ?"}
     ACT -->|"false（开发模式）"| PASS["直接放行<br/>不校验 token"]
     ACT -->|"true"| PARS["解析 Bearer token"]
     PARS --> JWT["JWT 验签<br/>jwt_secret(≥32字节)<br/>HS256"]
