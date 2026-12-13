@@ -1333,13 +1333,29 @@
     const iceUrl = $('inpIceUrl').value.trim();
     $('pillConn').textContent = 'ICE: 正在连接 SFU...';
     try {
-      const reg = await fetch(`${gw}/session/register`, {
+      const resp = await fetch(`${gw}/session/register`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ room: state.room, role: 'browser' }),
-      }).then(r => r.json());
-      if (!reg.sid) throw new Error(reg.note || '会话注册失败');
+      });
+      const raw = await resp.text();
+      let reg;
+      try {
+        reg = JSON.parse(raw);
+      } catch (_) {
+        // 页面托管地址（如 GitHub Pages）上没有 QuickMeet 信令后端，
+        // 会返回 HTML/404 —— 这里必须把真实原因暴露出来，否则用户只会
+        // 看到一个莫名其妙的「离线/单机模式」，永远不知道是地址填错了。
+        throw new Error(
+          `「${gw}」不是 QuickMeet 信令网关（HTTP ${resp.status}，响应非 JSON）。\n` +
+          `请确认信令服务已启动，且「服务器地址」填的是信令后端地址，而不是页面托管地址。`,
+        );
+      }
+      if (!reg.sid) throw new Error(reg.error || reg.note || '会话注册失败');
       state.sid = reg.sid;
+      if (Array.isArray(reg.peers) && reg.peers.length) {
+        toast(`已发现同房间对端 ${reg.peers.length} 个，正在自动配对…`);
+      }
 
       const pc = new RTCPeerConnection({
         iceServers: iceUrl ? [{ urls: [iceUrl] }] : [],
@@ -1424,7 +1440,8 @@
       }
     } catch (err) {
       $('pillConn').textContent = 'ICE: 离线/单机模式';
-      toast(`网关连接提示：${err.message}（可点击右上角 + 模拟参会者）`);
+      toast(`无法连接网关「${gw}」：${err.message}`);
+      $('stConn').textContent = `未连通（目标 ${gw}）`;
     }
   }
 
