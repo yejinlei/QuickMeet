@@ -91,6 +91,57 @@ impl IceSettings {
             self.turn_ttl
         }
     }
+
+    /// 启动期校验 ICE 服务器地址是否落在允许的内网网段内。
+    ///
+    /// 私有化部署硬约束：`stun_urls` / `turn_urls` 只能是内网地址
+    /// （与 `cluster.server` 同级的 CIDR 白名单），公网 STUN/TURN 越界直接拒绝。
+    ///
+    /// * `stun:` / `turn:` / `stuns:` / `turns:` 前缀会被剥离，再解析 host。
+    /// * hostname（如 compose 容器名）解析为 `None` 时放行（与
+    ///   [`ClusterConfig::validate`](ClusterConfig::validate) 的既有语义一致）。
+    /// * 空 URL 列表跳过（内网直连默认形态，Epic 约束 3/5）。
+    pub fn validate(&self, allowlist: &[Cidr]) -> Result<()> {
+        for url in self.stun_urls.iter().chain(self.turn_urls.iter()) {
+            let url = url.trim();
+            if url.is_empty() {
+                continue;
+            }
+            // 剥离 stun:/stuns:/turn:/turns: 前缀，剩下的才是 host:port。
+            let rest = url
+                .split_once(':')
+                .map(|(scheme, rest)| {
+                    if scheme.eq_ignore_ascii_case("stun")
+                        || scheme.eq_ignore_ascii_case("stuns")
+                        || scheme.eq_ignore_ascii_case("turn")
+                        || scheme.eq_ignore_ascii_case("turns")
+                    {
+                        Some(rest)
+                    } else {
+                        None
+                    }
+                })
+                .flatten();
+            let Some(rest) = rest else {
+                return Err(Error::config(format!(
+                    "ice.stun_urls / ice.turn_urls 的 URL 需要 stun:/stuns:/turn:/turns: 前缀: {url}"
+                )));
+            };
+            // 去掉 ?transport=... 查询串。
+            let host_port = rest.split('?').next().unwrap_or(rest);
+            let host = host_port.rsplit_once(':').map(|(h, _)| h).unwrap_or(host_port);
+            if host.is_empty() {
+                return Err(Error::config(format!("ice URL 缺少 host: {url}")));
+            }
+            if let Some(ip) = host.parse::<std::net::IpAddr>().ok() {
+                if !ip.is_loopback() {
+                    Error::ensure_private_host(ip, allowlist)?;
+                }
+            }
+            // hostname 解析失败 → 放行（compose 私有网络语义）。
+        }
+        Ok(())
+    }
 }
 
 /// 会议房间配置（QM-005：房间生命周期与权限管控）。
@@ -658,6 +709,9 @@ impl AppConfig {
         }
         let cidrs = self.network.parsed_cidrs()?;
         self.cluster.validate(&cidrs)?;
+        // ICE/STUN/TURN 服务器地址同样受 CIDR 白名单约束：公网地址越界直接拒绝，
+        // 防止内网部署把 `iceServers` 误配成公网 STUN/TURN 导致数据出域。
+        self.ice.validate(&cidrs)?;
         self.auth.validate()?;
         // 房间层（QM-005）：宽限期写 0 等于「空房立即回收」，会让重连的参会者直接掉线，
         // 与验收标准 4（5 分钟宽限后释放）语义相反，所以在配置层挡住。
@@ -953,6 +1007,34 @@ mod tests {
         let mut cfg = AppConfig::default();
         cfg.network.cidrs.clear();
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn ice_validate_rejects_public_stun_turn_urls() {
+        // 私有化硬约束：公网 STUN/TURN 越界直接拒绝（防数据出域）。
+        let mut cfg = AppConfig::default();
+        cfg.ice.stun_urls = vec!["stun:120.48.95.95:3478".into()];
+        assert!(cfg.validate().is_err(), "公网 STUN 必须被拒绝");
+        cfg.ice.stun_urls.clear();
+        cfg.ice.turn_urls = vec!["turn:203.0.113.5:5349?transport=tcp".into()];
+        assert!(cfg.validate().is_err(), "公网 TURN 必须被拒绝");
+    }
+
+    #[test]
+    fn ice_validate_accepts_private_stun_turn_urls() {
+        // 内网 STUN/TURN（落在 network.cidrs 白名单内）应放行。
+        let mut cfg = AppConfig::default();
+        cfg.ice.stun_urls = vec!["stun:192.168.0.10:3478".into()];
+        cfg.ice.turn_urls = vec!["turn:192.168.0.10:5349?transport=tcp".into()];
+        assert!(cfg.validate().is_ok(), "内网 STUN/TURN 必须放行");
+    }
+
+    #[test]
+    fn ice_validate_accepts_empty_ice() {
+        // 内网直连默认形态（Epic 约束 3/5）：ice 全空 → 放行。
+        let cfg = AppConfig::default();
+        assert!(cfg.ice.stun_urls.is_empty() && cfg.ice.turn_urls.is_empty());
+        assert!(cfg.validate().is_ok());
     }
 
     #[test]
