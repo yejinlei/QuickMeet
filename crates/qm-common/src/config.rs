@@ -51,12 +51,46 @@ pub struct IceSettings {
     pub stun_urls: Vec<String>,
     /// TURN 服务器 URL 列表，如 `["turn:192.168.0.10:3478?transport=udp"]`。
     pub turn_urls: Vec<String>,
-    /// TURN 用户名（静态或 Ephemeral `timestamp:user`）。
+    /// TURN 用户名（静态长期凭证，`long-term` 模式）。
+    ///
+    /// 与 [`turn_credential`](Self::turn_credential) 配对。若同时设置了
+    /// [`static_auth_secret`](Self::static_auth_secret)，则优先用临时凭证，
+    /// 静态字段仅作对照回退。
     pub turn_username: String,
-    /// TURN 密码 / HMAC 凭证。
+    /// TURN 密码（静态长期凭证）。
     pub turn_credential: String,
+    /// TURN 临时凭证共享密钥（coturn/QuickRelay 的 `static-auth-secret`）。
+    ///
+    /// 设置后，网关在 `/session/register` 时为每个浏览器用
+    /// `HMAC-SHA1(secret, "{unix_ttl}:{user}")` 签发一次性 `username`/`credential`，
+    /// 并随响应返回给浏览器 —— 密钥只存在于后端，绝不落到浏览器。
+    /// 空字符串表示未启用临时凭证。
+    pub static_auth_secret: String,
+    /// 临时凭证有效期（秒）。默认 600s，与 coturn/QuickRelay 常见 TTL 一致。
+    pub turn_ttl: u64,
+    /// TURN 认证 realm（可选；QuickRelay/coturn 的 `realm` 字段）。
+    pub turn_realm: String,
     /// 是否强制仅使用 TURN 中继候选（`iceTransportPolicy: "relay"`）。
     pub force_relay: bool,
+}
+
+impl IceSettings {
+    /// 是否启用了临时凭证（设置了共享密钥）。
+    ///
+    /// 启用后由网关用 [`qm_signaling::ice_dispatch::issue_ephemeral_turn_cred`]
+    /// 为每个浏览器签发一次性 `username`/`credential`，密钥不下发到浏览器。
+    pub fn ephemeral_enabled(&self) -> bool {
+        !self.static_auth_secret.trim().is_empty()
+    }
+
+    /// 临时凭证有效期（秒）。未显式设置（0）时用默认 600s。
+    pub fn ttl_secs(&self) -> u64 {
+        if self.turn_ttl == 0 {
+            600
+        } else {
+            self.turn_ttl
+        }
+    }
 }
 
 /// 会议房间配置（QM-005：房间生命周期与权限管控）。
@@ -864,6 +898,9 @@ fn known_section(section: &str, field: &str) -> bool {
                     | "turn_urls"
                     | "turn_username"
                     | "turn_credential"
+                    | "static_auth_secret"
+                    | "turn_ttl"
+                    | "turn_realm"
                     | "force_relay"
             )
     )

@@ -110,7 +110,7 @@ fn run() -> anyhow::Result<()> {
     // 必须在 `cfg` 被下面的 `--signal` 分支 move 之前读。
     #[cfg(feature = "webrtc")]
     if args.interop {
-        return run_interop_mode(&args, cfg.media.port, cfg.network.bind_host);
+        return run_interop_mode(&args, cfg.media.port, cfg.network.bind_host, cfg.ice.clone());
     }
 
     print_codec_report(args.frames)?;
@@ -167,7 +167,12 @@ fn run() -> anyhow::Result<()> {
 /// 网关端口固定 8080 + 3（媒体端口 8080 的下一个空闲位），与
 /// `run_probe.sh` / 报告里的可复现命令保持一致。
 #[cfg(feature = "webrtc")]
-fn run_interop_mode(args: &Args, media_port: u16, cfg_bind_host: String) -> anyhow::Result<()> {
+fn run_interop_mode(
+    args: &Args,
+    media_port: u16,
+    cfg_bind_host: String,
+    ice: qm_common::IceSettings,
+) -> anyhow::Result<()> {
     let streams = interop::build_streams(&args.stream, args.h264);
     // 优先级：命令行 --bind > config.network.bind_host > 默认 127.0.0.1
     let bind = args
@@ -182,7 +187,7 @@ fn run_interop_mode(args: &Args, media_port: u16, cfg_bind_host: String) -> anyh
         .enable_all()
         .build()?
         .block_on(async move {
-            interop::run_interop_session(args.room.clone(), streams, deadline, gateway_port, bind, args.mcu).await
+            interop::run_interop_session(args.room.clone(), streams, deadline, gateway_port, bind, args.mcu, ice).await
         })
 }
 

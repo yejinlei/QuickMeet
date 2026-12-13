@@ -261,6 +261,60 @@ fn report_pacing(summaries: Vec<PaceSummary>) {
     }
 }
 
+/// 从 `config.ice` 构造 SFU 侧的 `Vec<RTCIceServer>`。
+///
+/// * STUN URL → 无认证 server；
+/// * TURN URL → 优先用 `static_auth_secret` 签发临时凭证（`EphemeralTurnCred`），
+///   否则回退到静态 `turn_username` / `turn_credential`；
+/// * `config.ice` 全空 → 空 vec（内网 host candidate 直连，Epic 约束 3）。
+///
+/// `user` 是签发临时凭证的客户端标识（SFU 侧固定用 `"sfu"` 保证稳定）。
+fn build_ice_servers(
+    ice: &qm_common::IceSettings,
+    user: &str,
+) -> Vec<RTCIceServer> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut out: Vec<RTCIceServer> = Vec::new();
+    for url in &ice.stun_urls {
+        if url.trim().is_empty() {
+            continue;
+        }
+        out.push(RTCIceServer {
+            urls: vec![url.clone()],
+            ..Default::default()
+        });
+    }
+    for url in &ice.turn_urls {
+        if url.trim().is_empty() {
+            continue;
+        }
+        // 优先 HMAC 临时凭证（QuickRelay use-auth-secret），无密钥才回退静态。
+        let (username, credential) = if ice.ephemeral_enabled() {
+            let c = qm_signaling::ice_dispatch::issue_ephemeral_turn_cred(
+                user,
+                ice.static_auth_secret.as_bytes(),
+                ice.ttl_secs(),
+                now,
+            );
+            (c.username, c.credential)
+        } else if !ice.turn_username.trim().is_empty() {
+            (ice.turn_username.clone(), ice.turn_credential.clone())
+        } else {
+            continue; // 无凭证的 TURN URL 对 SFU 无用，直接跳过
+        };
+        out.push(RTCIceServer {
+            urls: vec![url.clone()],
+            username,
+            credential,
+            ..Default::default()
+        });
+    }
+    out
+}
+
 /// 跑浏览器互通/多人会话，直到 `deadline` 到期。
 ///
 /// 网关与 SFU Hub 同进程：HTTP 网关对外（浏览器），Hub 直接读网关内存态，
@@ -273,8 +327,9 @@ pub async fn run_interop_session(
     gateway_port: u16,
     bind_host: String,
     mcu: bool,
+    ice: qm_common::IceSettings,
 ) -> Result<()> {
-    let gateway = IceGatewayState::for_local(bind_host.clone(), gateway_port);
+    let gateway = IceGatewayState::for_local(bind_host.clone(), gateway_port).with_ice(Some(ice.clone()));
     let port = gateway.listen_port();
     let gw_url = format!("http://{bind_host}:{port}");
 
@@ -293,18 +348,13 @@ pub async fn run_interop_session(
     gateway.set_remote_addr(&sfu_sid, std::net::SocketAddr::new(sfu_ip, 0));
     let streams_arc = Arc::new(streams);
 
-    // STUN 配置（与原来一致）
-    let stun_url = std::env::var("INTEROP_STUN_URL")
-        .ok()
-        .or_else(|| std::env::var("QM_TEST_STUN_URL").ok())
-        .or_else(|| {
-            std::env::var("QM_PUBLIC_IP").ok().map(|ip| format!("stun:{ip}:3478"))
-        })
-        .unwrap_or_else(|| "stun:127.0.0.1:3478".to_string());
-    let ice_servers = vec![RTCIceServer {
-        urls: vec![stun_url.clone()],
-        ..Default::default()
-    }];
+    // SFU 自身的 ICE servers：STUN 让浏览器找到 SFU 公网地址，TURN 兜底中继。
+    // 统一由 config.ice 给出（不再依赖环境变量），TURN 凭证用 HMAC-SHA1 临时签发
+    // （与网关同一算法，QuickRelay/coturn 的 use-auth-secret 约定）。
+    // 内网部署 config.ice 留空 → 空数组（host candidate 直连，Epic 约束 3）。
+    let ice_servers = build_ice_servers(&ice, "sfu");
+    let ice_log: Vec<String> = ice_servers.iter().map(|s| s.urls.join("/")).collect();
+    tracing::info!(?ice_log, "互通 SFU ICE servers（来自 config.ice）");
 
     // ===== 多人 SFU Hub（可选 MCU 混流模式）=====
     let hub = if mcu {

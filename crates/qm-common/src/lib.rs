@@ -9,7 +9,8 @@ pub mod logging;
 pub mod storage;
 
 pub use config::{
-    AppConfig, AuthConfig, ClusterConfig, ConfigSource, NodeRole, RoomConfig, TlsConfig,
+    AppConfig, AuthConfig, ClusterConfig, ConfigSource, IceSettings, NodeRole, RoomConfig,
+    TlsConfig,
 };
 pub use error::{Cidr, Error, ErrorKind, Result};
 

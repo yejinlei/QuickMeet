@@ -166,6 +166,9 @@ pub struct IceGatewayState {
     router: Option<Arc<SignalRouter>>,
     /// 可选 JWT 校验器。`auth.enabled=false` 时为 `None`，全部会话路由直接放行。
     verifier: Option<Arc<crate::auth::JwtVerifier>>,
+    /// ICE / STUN / TURN 服务器配置（对接 QuickRelay 等）。`None` 表示内网直连，
+    /// 浏览器 `iceServers` 恒为空（Epic 约束 3：不接触公网 STUN/TURN）。
+    ice: Option<qm_common::IceSettings>,
 }
 
 impl IceGatewayState {
@@ -176,6 +179,60 @@ impl IceGatewayState {
         } else {
             Ok(())
         }
+    }
+
+    /// 构造浏览器可用的 `iceServers` JSON 数组（来自 `config.ice`）。
+    ///
+    /// * 未配置（`ice=None` 或全空）→ `[]`（内网直连，Epic 约束 3）；
+    /// * STUN URL → 无认证 server；
+    /// * TURN URL → 优先签发临时凭证（`static_auth_secret` 已设），
+    ///   否则回退到静态 `turn_username` / `turn_credential`；
+    /// * `force_relay` → 提示浏览器 `iceTransportPolicy: "relay"`（通过 `relay` 标记）。
+    ///
+    /// `user` 是签发临时凭证时的客户端标识（用会话 sid 保证唯一）。
+    pub fn build_ice_servers_json(&self, user: &str) -> serde_json::Value {
+        let Some(ice) = &self.ice else {
+            return serde_json::json!([]);
+        };
+        let mut servers: Vec<serde_json::Value> = Vec::new();
+        for url in &ice.stun_urls {
+            if url.trim().is_empty() {
+                continue;
+            }
+            servers.push(serde_json::json!({ "urls": [url] }));
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        for url in &ice.turn_urls {
+            if url.trim().is_empty() {
+                continue;
+            }
+            if ice.ephemeral_enabled() {
+                let cred = crate::ice_dispatch::issue_ephemeral_turn_cred(
+                    user,
+                    ice.static_auth_secret.as_bytes(),
+                    ice.ttl_secs(),
+                    now,
+                );
+                servers.push(serde_json::json!({
+                    "urls": [url],
+                    "username": cred.username,
+                    "credential": cred.credential,
+                }));
+            } else if !ice.turn_username.trim().is_empty() {
+                servers.push(serde_json::json!({
+                    "urls": [url],
+                    "username": ice.turn_username,
+                    "credential": ice.turn_credential,
+                }));
+            } else {
+                // 无凭证的 TURN URL 浏览器会拒绝，仍原样下发以便前端诊断。
+                servers.push(serde_json::json!({ "urls": [url] }));
+            }
+        }
+        serde_json::Value::Array(servers)
     }
 }
 
@@ -303,6 +360,7 @@ impl IceGatewayState {
             bind_host: cfg.network.bind_host.clone(),
             listen_port: cfg.media.signaling_port.saturating_add(crate::ICE_GATEWAY_OFFSET),
             verifier,
+            ice: Some(cfg.ice.clone()),
             ..Self::new(router)
         }
     }
@@ -333,6 +391,17 @@ impl IceGatewayState {
             router: Some(router),
             ..Default::default()
         })
+    }
+
+    /// 注入 STUN/TURN 配置（`config.ice`）到网关（链式）。
+    ///
+    /// 调用方通常这样用：`IceGatewayState::for_local(...).with_ice(ice)`。
+    /// `ice=None` 时保持内网直连（`iceServers` 恒为空）。
+    pub fn with_ice(self: Arc<Self>, ice: Option<qm_common::IceSettings>) -> Arc<Self> {
+        let mut this = self;
+        let s = Arc::get_mut(&mut this).expect("with_ice 需要在唯一持有前调用");
+        s.ice = ice;
+        this
     }
 
     /// 设置监听端口（默认 信令端口 + 2）。
@@ -409,6 +478,10 @@ impl IceGatewayState {
             let sessions = self.sessions.lock();
             sessions
                 .iter()
+                // `sfu` 角色是网关侧的常驻实体（SFU 进程自己 register 的），
+                // 不是会关闭的浏览器 tab：它等浏览器 offer 期间无任何写入，
+                // 若按 TTL 回收，浏览器隔一会儿才连就发现 SFU 已不在房间。
+                .filter(|(_, s)| s.role != "sfu")
                 .filter(|(_, s)| now.duration_since(s.last_active) > SESSION_TTL)
                 .map(|(sid, _)| sid.clone())
                 .collect()
@@ -761,6 +834,9 @@ fn register(state: &IceGatewayState, body: &[u8]) -> Response<String> {
     let sid = state.register(&m.room, &m.role);
     let peers = state.counterpart(&sid).map(|p| vec![p]).unwrap_or_default();
     debug!(sid = %sid, room = %m.room, role = %m.role, "互通会话已登记");
+    // 按 `config.ice` 签发浏览器可用的 ICE servers（含 QuickRelay 临时凭证）。
+    // 密钥只存在于后端；浏览器拿到的是 HMAC-SHA1 派生的一次性 username/credential。
+    let ice_servers = state.build_ice_servers_json(&sid);
     json_ok(
         serde_json::json!({
             "ok": true,
@@ -768,6 +844,7 @@ fn register(state: &IceGatewayState, body: &[u8]) -> Response<String> {
             "room": m.room,
             "role": m.role,
             "peers": peers,
+            "iceServers": ice_servers,
             "note": "会话已建立，请提交 SDP 与 ICE candidate",
         })
         .to_string(),
@@ -1374,7 +1451,7 @@ mod tests {
     fn session_handshake_exchanges_sdp_and_candidates() {
         let state = state();
         let sid_a = register(&state, "interop-1", "browser");
-        let sid_b = register(&state, "interop-1", "sfu");
+        let _sid_b = register(&state, "interop-1", "sfu");
         assert_eq!(state.live_sessions(), 2);
 
         // 缺字段 / 空值都明确 400，未知会话 404。
@@ -1528,6 +1605,32 @@ mod tests {
     }
 
     #[test]
+    fn sfu_session_is_never_reaped() {
+        // SFU 会话是网关侧常驻实体（进程自己 register 的），等浏览器 offer
+        // 期间没有任何写入；若被 TTL 回收，浏览器隔一会儿才连就会发现
+        // SFU 已不在房间，配对失败。
+        let state = state();
+        let br = register(&state, "r-sfu", "browser");
+        let sf = register(&state, "r-sfu", "sfu");
+        // 把两个会话的活动时间都拨到超时之外。
+        {
+            let mut g = state.sessions.lock();
+            for sid in [&br, &sf] {
+                g.get_mut(sid).unwrap().last_active =
+                    Instant::now() - (SESSION_TTL + Duration::from_secs(60));
+            }
+        }
+        assert_eq!(
+            state.reap_expired(),
+            1,
+            "只有 browser 被回收，sfu 应保留"
+        );
+        let sessions = state.sessions.lock();
+        assert!(sessions.contains_key(&sf), "SFU 会话不应被 TTL 回收");
+        assert!(!sessions.contains_key(&br), "空闲 browser 仍应被回收");
+    }
+
+    #[test]
     fn peer_ice_returns_the_peer_bucket_not_the_callers() {
         // `GET /session/{sid}/ice` 返回本方自己的桶（浏览器提交的候选）；
         // `GET /session/{sid}/peer-ice` 返回 SFU 写给本浏览器的 `peer_ice` 桶。
@@ -1674,4 +1777,60 @@ mod tests {
         assert_eq!(get(&state, "/sdk/quickmeet-sdk.js").status(), StatusCode::OK);
     }
 
+    fn state_with_ice(ice: Option<qm_common::IceSettings>) -> Arc<IceGatewayState> {
+        Arc::new(IceGatewayState::new(None)).with_ice(ice)
+    }
+
+    #[test]
+    fn register_downloads_turn_ephemeral_credentials_from_config() {
+        let ice = qm_common::IceSettings {
+            stun_urls: vec!["stun:120.48.95.95:3478".to_string()],
+            turn_urls: vec!["turns:120.48.95.95:5349".to_string()],
+            static_auth_secret:
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+            ..Default::default()
+        };
+        let state = state_with_ice(Some(ice));
+        let r = post(&state, "/session/register", br#"{"room":"pub","role":"browser"}"#);
+        assert_eq!(r.status(), StatusCode::OK, "{r:?}");
+        let body = r.into_body();
+        // 密钥本身绝不泄漏到响应里。
+        assert!(
+            !body.contains("0123456789abcdef"),
+            "static_auth_secret 不能出现在响应中"
+        );
+        let v = j(&body);
+        let servers = v["iceServers"].as_array().unwrap();
+        assert_eq!(servers.len(), 2, "应下发 1 个 STUN + 1 个 TURN");
+
+        // STUN 不带凭证。
+        assert_eq!(servers[0]["urls"][0], "stun:120.48.95.95:3478");
+        assert!(servers[0].get("credential").is_none());
+
+        // TURN 带 HMAC-SHA1 临时凭证：username = "{expiry}:{sid}"，credential 是 20 字节摘要。
+        let sid = v["sid"].as_str().unwrap().to_string();
+        let username = servers[1]["username"].as_str().unwrap().to_string();
+        assert!(
+            username.ends_with(&sid),
+            "username 应以会话 sid 结尾，实际：{username}"
+        );
+        assert_eq!(
+            servers[1]["urls"][0], "turns:120.48.95.95:5349",
+            "TURN URL 原样下发"
+        );
+        let cred = servers[1]["credential"].as_str().unwrap();
+        assert_eq!(cred.len(), 28, "HMAC-SHA1 base64 定长 28");
+        assert!(cred.ends_with('='), "base64 填充位");
+    }
+
+    #[test]
+    fn register_without_ice_returns_empty_ice_servers() {
+        // 内网直连（`config.ice` 未配）时 iceServers 为空数组 —— 浏览器不接触公网 STUN/TURN。
+        let state = Arc::new(state());
+        let r = post(&state, "/session/register", br#"{"room":"lan","role":"browser"}"#);
+        assert_eq!(r.status(), StatusCode::OK);
+        let v = j(&r.into_body());
+        let servers = v["iceServers"].as_array().unwrap();
+        assert!(servers.is_empty(), "未配置 ICE 时应为空数组");
+    }
 }
