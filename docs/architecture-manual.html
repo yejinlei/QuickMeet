@@ -370,6 +370,26 @@ flowchart LR
 <li><strong>Relay 候选</strong>：TURN 中继，端到端失败时的兜底。</li>
 </ul>
 <p><strong>QuickMeet 私有化约束</strong>：默认 <code>[ice] stun_urls=[]</code>，只留 host candidate（见 <code>peer_connection.rs</code> 注释"私有化约束：RTCConfiguration.ice_servers 留空，只用 host candidate"）。接入 QuickRelay STUN/TURN 时通过 <code>[ice]</code> 配置注入（见用户手册 §4）。</p>
+<p><strong>何时需要 STUN / TURN？</strong>——这取决于参会者与 SFU 的<em>网络位置</em>。媒体面（ICE 建链）与信令面（SDP 互换）是两条独立的事：<strong>网关 8083 永远必需</strong>（它只管信令，不经手媒体字节），而 STUN/TURN 只在 ICE 无法直连时才需要。</p>
+<div class="diag"><div class="mermaid">
+flowchart TB
+    D1["参会者与 SFU 的网络位置?"] --> Q1{"同内网<br/>host 候选直连可达?"}
+    Q1 -->|"是"| R1["只需网关 8083<br/>STUN/TURN 都不配<br/>iceServers=[]（Epic 约束 3/5）"]
+    Q1 -->|"否，但同办公网跨 NAT"| R2["网关 8083 + STUN<br/>STUN 打洞发现公网映射<br/>TURN 一般不用"]
+    Q1 -->|"公网参会（NAT 后）"| R3["网关 8083 + STUN + TURN<br/>TURN 中继兜底（必须）<br/>TCP 5349 需放通"]
+    style R1 fill:#1b2b3a,stroke:#3a9d5d,color:#e2e8f0
+    style R2 fill:#1b2b3a,stroke:#c9a227,color:#e2e8f0
+    style R3 fill:#1b2b3a,stroke:#c0504d,color:#e2e8f0
+</div></div>
+<table>
+<thead><tr><th>场景</th><th>后端网关 8083</th><th>STUN</th><th>TURN</th><th>原因</th></tr></thead>
+<tbody>
+<tr><td>两方同内网（直连）</td><td>✅ 必需</td><td>❌ 不需要</td><td>❌ 不需要</td><td>host candidate 可达，无需穿透；<code>iceServers=[]</code></td></tr>
+<tr><td>同办公网跨网段（NAT 隔一层）</td><td>✅ 必需</td><td>✅ 需要</td><td>⚠️ 一般不用</td><td>STUN 发现 NAT 后公网映射即可打洞</td></tr>
+<tr><td>公网参会（NAT 后）</td><td>✅ 必需</td><td>✅ 需要</td><td>✅ <strong>必须</strong></td><td>host 候选出不去，必须 TURN 中继兜底；TCP 5349 放通</td></tr>
+</tbody>
+</table>
+<p><strong>CIDR 白名单约束现状</strong>：<code>qm-sfu::ice::IceConfig::validate(&amp;allowlist)</code> 实现了「STUN/TURN 地址必须落在 <code>[network] cidrs</code> 内网段、否则报『私有化部署禁止公网 STUN/TURN』」的<em>设计约束</em>。但注意：<strong>当前实际运行路径未接线该校验</strong>——网关 <code>ice_gateway.rs</code> 与 SFU <code>interop.rs</code> 都是直接遍历 <code>ice.stun_urls</code> / <code>ice.turn_urls</code>，<em>不经过</em> <code>IceConfig::validate()</code>。因此填公网 <code>turn:120.48.95.95:5349</code> <strong>实际可用、不会被拒绝</strong>；该校验目前仅存在于 <code>qm-sfu/src/ice.rs</code> 的测试与设计文档中，作为「公网 STUN/TURN 应在私有化部署中禁用」的待接线项。</p>
 <h3 id="2-4-安全-srtp-srtcp-dtls">2.4 安全：SRTP / SRTCP / DTLS</h3>
 <ul>
 <li><strong>DTLS</strong>：握手协商密钥（在 ICE 之上、SRTP 之下），保证 RTP 媒体加密。</li>
@@ -411,7 +431,26 @@ flowchart LR
     AIMD -->|"target_bitrate"| ENC[编码器]
     ENC -->|"码率调整"| TX[发送端]
 </div></div>
-<p>QuickMeet 的 <code>qm-sfu::bwe</code> 实现了 <code>BweEstimator</code>、<code>AimdRateController</code>、<code>trendline</code>（延迟梯度）、<code>twcc</code>（<code>RtcpTransportWideCc</code>）。</p>
+<p>QuickMeet 的 <code>qm-sfu::bwe</code> 把上述三要素收敛进 <code>BandwidthEstimator::on_feedback(loss_pct, delay_gradient_ms)</code> 一个纯函数里：延迟梯度与丢包率由浏览器经 RTCP TWCC/RR 上报，函数内部完成三段式 AIMD 调节，返回估计码率并直接换算成推荐 Simulcast 层（<code>recommended_layer()</code>）。</p>
+<div class="diag"><div class="mermaid">
+flowchart TB
+    FBD(["RTCP 反馈<br/>loss_pct / delay_gradient_ms"]) --> Q1{"loss > 10%<br/>或<br/>delay_gradient > 25ms ?"}
+    Q1 -->|"是（GCC overuse<br/>重度拥塞）"| DEC["乘性减<br/>× 0.70"]
+    Q1 -->|"否"| Q2{"loss > 2%<br/>或<br/>delay_gradient > 10ms ?"}
+    Q2 -->|"是（轻度拥塞）"| SOFT["温和回退<br/>× 0.88"]
+    Q2 -->|"否（链路健康）"| INC["加性缓增<br/>× 1.08 + 50"]
+    DEC --> CL["clamp(min_kbps, max_kbps)<br/>默认 200 / 2000 / 4000"]
+    SOFT --> CL
+    INC --> CL
+    CL --> LAY["recommended_layer()"]
+    LAY --> L2["High 1080p<br/>Rid f"]
+    LAY --> L1["Mid 720p<br/>Rid h"]
+    LAY --> L0["Low 360p<br/>Rid q"]
+    style Q1 fill:#162033,stroke:#f87171,color:#e2e8f0
+    style Q2 fill:#162033,stroke:#fbbf24,color:#e2e8f0
+    style DEC fill:#2a1519,stroke:#f87171,color:#e2e8f0
+    style INC fill:#0f2027,stroke:#34d399,color:#e2e8f0
+</div></div>
 <h3 id="2-7-sdp-与-jsep">2.7 SDP 与 JSEP</h3>
 <ul>
 <li><strong>JSEP（JavaScript Session Establishment Protocol）</strong>：offer/answer 状态机。</li>
@@ -556,6 +595,300 @@ flowchart LR
     HUB -->|"--mcu"| MCU
 </div></div>
 <p><strong>核心切换点</strong>：<code>Hub</code>（<code>demos/qm-demo/src/hub.rs</code>）的 <code>with_mcu</code> 标志——<code>true</code> 时把帧喂给 <code>McuEngine::feed_video</code>（MCU 主路径），<code>false</code> 时走 <code>Forwarding</code> 转发（SFU 主路径）。由 CLI <code>--sfu</code>/<code>--mcu</code> 决定。</p>
+<h3 id="3-4-4-1-视图模型-kruchten">3.4 4+1 视图模型（Kruchten）</h3>
+<p>4+1 视图是软件架构的标准描述框架：四类视图回答「系统由什么构成、如何运行、如何组织、如何部署」，+1 场景视图把关键用例串成可验证的故事。下面用五张图对应 QuickMeet 的五个视图——每张图的组件名都是真实 crate/模块/文件，不画臆想组件。</p>
+<p><strong>部署拓扑三情况总览</strong>——QuickMeet 的媒体链路随参会者与 SFU 的<em>网络位置</em>分三种，物理视图与场景视图分别覆盖它们。先看总览图，再看各情况明细。</p>
+<div class="diag"><div class="mermaid">
+flowchart LR
+    subgraph CASE["媒体链路随网络位置分三种情况"]
+        C1["情况一：同内网直连<br/>host candidate 直接可达<br/>→ 无需 STUN/TURN<br/>iceServers=[]（Epic 约束 3/5）"]
+        C2["情况二：同办公网跨 NAT<br/>STUN 打洞发现公网映射<br/>→ 需 STUN，TURN 一般不用"]
+        C3["情况三：公网参会<br/>host 候选出不去，必须中继<br/>→ 需 STUN + TURN 兜底"]
+    end
+    C1 -.->|"信令始终走网关 8083"| GW["ICE 网关 8083<br/>SDP/ICE 互换（不经手媒体）"]
+    C2 -.-> GW
+    C3 -.-> GW
+    style CASE fill:#131c2e,stroke:#2c3e5a,color:#e2e8f0
+</div></div>
+<table>
+<thead><tr><th>情况</th><th>参会者 / SFU 位置</th><th>媒体链路</th><th>STUN</th><th>TURN</th><th>对应视图</th></tr></thead>
+<tbody>
+<tr><td><strong>一</strong></td><td>同内网（同一子网）</td><td>host candidate 直连</td><td>❌ 不配</td><td>❌ 不配</td><td>④-甲 物理（内网直连）</td></tr>
+<tr><td><strong>二</strong></td><td>同办公网、跨网段（NAT 隔一层）</td><td>STUN 打洞后直连</td><td>✅ 需</td><td>⚠️ 一般不用</td><td>④-乙 物理（跨 NAT 打洞）</td></tr>
+<tr><td><strong>三</strong></td><td>公网参会（NAT 后）</td><td>TURN 中继兜底</td><td>✅ 需</td><td>✅ <strong>必须</strong></td><td>④-丙 物理（公网中继）+ ⑤ 场景</td></tr>
+</tbody>
+</table>
+<p><strong>不变式</strong>：无论哪种情况，<strong>信令始终走 ICE 网关 8083</strong>（它只做 SDP/ICE 互换，不经手媒体字节）；变化只在<em>媒体面</em>——ICE 建链能否直连，决定要不要 STUN/TURN。这正好呼应该书 §2.3「何时需要 STUN/TURN」的决策表。</p>
+<p><strong>① 逻辑视图</strong>（功能分解：谁提供什么能力）——QuickMeet 五层能力按 crate 分解。</p>
+<div class="diag"><div class="mermaid">
+flowchart TB
+    subgraph L1["能力层（逻辑职责）"]
+        WEB["web/ 前端<br/>房间页面 · SDK · 虚拟背景"]
+        DEMO["qm-demo<br/>可执行入口 · CLI · Hub"]
+        SFU["qm-sfu<br/>选择性转发单元"]
+        MEDIA["qm-media<br/>媒体引擎"]
+        SIG["qm-signaling<br/>信令与房间"]
+        CLUSTER["qm-cluster<br/>分布式集群"]
+    end
+    subgraph L2["基础层"]
+        COMMON["qm-common<br/>配置 · 日志 · 错误 · 存储"]
+    end
+    WEB --> DEMO
+    DEMO --> SFU
+    DEMO --> MEDIA
+    MEDIA --> SIG
+    SFU --> COMMON
+    MEDIA --> COMMON
+    SIG --> COMMON
+    CLUSTER --> COMMON
+    style L1 fill:#131c2e,stroke:#2c3e5a,color:#e2e8f0
+    style L2 fill:#0f1626,stroke:#2c3e5a,color:#e2e8f0
+</div></div>
+<p><strong>② 进程视图</strong>（运行时并发：一个 SFU 进程内谁在并行跑）——interop 模式下媒体、信令、推流、统计各占独立 tokio task。</p>
+<div class="diag"><div class="mermaid">
+flowchart LR
+    subgraph PROC["qm-demo 进程（--interop）"]
+        T1["task: HTTP 网关<br/>ice_gateway 8083"]
+        T2["task: Hub 转发<br/>accept loop"]
+        T3["task: 推流循环<br/>drive_track ×N"]
+        T4["task: 统计<br/>每 2s report"]
+        T5["task: 信令喂星<br/>浏览器 SDP 轮询"]
+    end
+    T2 --> T3
+    T2 --> T5
+    T3 --> T4
+    T1 --> T2
+    style PROC fill:#131c2e,stroke:#2c3e5a,color:#e2e8f0
+</div></div>
+<p><strong>③ 开发视图</strong>（模块/包依赖：谁编译谁）——与 §3.2 分层依赖图一致，但补上「依赖方向 + feature 门控」。</p>
+<div class="diag"><div class="mermaid">
+flowchart LR
+    WEB["web/ 前端<br/>include_str! 内嵌"] --> GW["qm-signaling::ice_gateway"]
+    DEMO["qm-demo"] --> SIG["qm-signaling"]
+    DEMO --> MEDIA["qm-media"]
+    DEMO --> SFU["qm-sfu"]
+    DEMO --> CLUSTER["qm-cluster"]
+    SFU --> COMMON["qm-common"]
+    MEDIA --> COMMON
+    SIG --> COMMON
+    CLUSTER --> COMMON
+    MEDIA -.->|"feature=webrtc 可选"| WRTC["webrtc-rs"]
+    style WRTC fill:#0f1626,stroke:#64748b,color:#94a3b8,stroke-dasharray:4
+</div></div>
+<p><strong>④-甲 物理视图·情况一：同内网直连</strong>——双方在同一子网，host candidate 直接可达，<code>iceServers=[]</code>，完全不用 STUN/TURN（Epic 约束 3/5 的默认形态）。</p>
+<div class="diag"><div class="mermaid">
+flowchart LR
+    subgraph LAN["同一内网 192.168.0.0/24"]
+        B1["浏览器 A<br/>meet.html"]
+        B2["浏览器 B<br/>meet.html"]
+        SFU1["qm-demo<br/>媒体 8080 · 信令 8081"]
+        GW1["ICE 网关 8083"]
+    end
+    B1 -->|"信令"| GW1
+    B2 -->|"信令"| GW1
+    GW1 --> SFU1
+    B1 <-->|"host candidate<br/>RTP 直连"| SFU1
+    B2 <-->|"host candidate<br/>RTP 直连"| SFU1
+    style LAN fill:#131c2e,stroke:#3a9d5d,color:#e2e8f0
+</div></div>
+<p><strong>④-乙 物理视图·情况二：同办公网跨 NAT（STUN 打洞）</strong>——两个 LAN 各隔一层 NAT，STUN 帮两端发现各自的公网映射后打洞直连；TURN 仅作兜底。</p>
+<div class="diag"><div class="mermaid">
+flowchart LR
+    subgraph LAN1["办公网 A 192.168.1.0/24"]
+        B1["浏览器 A"]
+    end
+    subgraph LAN2["办公网 B 10.0.2.0/24"]
+        B2["浏览器 B"]
+    end
+    subgraph PRIV["服务器 120.48.95.95"]
+        SFU1b["qm-demo SFU"]
+        GW1b["ICE 网关 8083"]
+        STUN["QuickRelay STUN 3478<br/>打洞用"]
+    end
+    B1 -->|"信令"| GW1b
+    B2 -->|"信令"| GW1b
+    B1 -->|"STUN 查询<br/>发现公网映射"| STUN
+    B2 -->|"STUN 查询"| STUN
+    B1 <-->|"NAT 打洞后直连<br/>RTP"| SFU1b
+    B2 <-->|"NAT 打洞后直连<br/>RTP"| SFU1b
+    style STUN fill:#1b2b3a,stroke:#c9a227,color:#e2e8f0
+    style PRIV fill:#131c2e,stroke:#2c3e5a,color:#e2e8f0
+</div></div>
+<p><strong>④-丙 物理视图·情况三：公网参会（TURN 中继）</strong>——参会者在 NAT 之后，host 候选出不去，必须靠 TURN 中继兜底（TCP 5349 放通）。</p>
+<div class="diag"><div class="mermaid">
+flowchart LR
+    subgraph PUB["公网参会端"]
+        B1["浏览器 A<br/>meet.html"]
+        B2["浏览器 B<br/>meet.html"]
+    end
+    subgraph PRIV["私有化服务器 120.48.95.95"]
+        SFU2["qm-demo<br/>媒体 8080 · 信令 8081"]
+        GW2["ICE 网关 8083<br/>SDP/ICE 互换"]
+        TURN["QuickRelay TURN 5349<br/>媒体中继"]
+    end
+    B1 -->|"信令 HTTP"| GW2
+    B2 -->|"信令 HTTP"| GW2
+    GW2 --> SFU2
+    B1 <-->|"TURN 中继<br/>RTP 媒体"| TURN
+    B2 <-->|"TURN 中继<br/>RTP 媒体"| TURN
+    TURN --> SFU2
+    style PRIV fill:#131c2e,stroke:#2c3e5a,color:#e2e8f0
+    style PUB fill:#0f1626,stroke:#2c3e5a,color:#e2e8f0
+    style TURN fill:#1b2b3a,stroke:#c0504d,color:#e2e8f0
+</div></div>
+<p><strong>⑤-甲 +1 场景视图·情况一：内网直连</strong>——关键用例「同内网双人进同一房间」。信令走网关 8083，ICE 用 host candidate 直连，全程无 STUN/TURN（<code>iceServers=[]</code>）。</p>
+<div class="diag"><div class="mermaid">
+sequenceDiagram
+    autonumber
+    participant B1 as 浏览器 A（内网）
+    participant B2 as 浏览器 B（内网）
+    participant GW as ICE 网关 8083
+    participant SFU as qm-demo SFU
+    B1->>GW: POST /session/register {room}
+    GW-->>B1: {sid, iceServers: []}   # 内网直连，无 STUN/TURN
+    B2->>GW: POST /session/register {room}
+    GW-->>B2: {sid, iceServers: []}
+    B1->>GW: POST /session/{sid}/sdp（offer）
+    GW-->>SFU: 读 browser SDP
+    SFU-->>B2: GET /session/{sid}/sdp（offer）
+    B2->>GW: POST /session/{sid}/sdp（answer）
+    GW-->>B1: GET /session/{sid}/sdp（answer）
+    B1->>GW: POST /session/{sid}/ice（candidates）
+    GW-->>B2: GET /session/{sid}/peer-ice
+    Note over B1,SFU: ICE/DTLS/SRTP 建立 → host 候选直连媒体互通
+</div></div>
+<p><strong>⑤-乙 +1 场景视图·情况二：跨 NAT STUN 打洞</strong>——关键用例「跨网段双人进同一房间」。信令同前，但 ICE 候选收集含 srflx 候选（STUN 打洞发现公网映射），媒体经 NAT 打洞后直连。</p>
+<div class="diag"><div class="mermaid">
+sequenceDiagram
+    autonumber
+    participant B1 as 浏览器 A（办公网 A）
+    participant B2 as 浏览器 B（办公网 B）
+    participant GW as ICE 网关 8083
+    participant ST as QuickRelay STUN
+    participant SFU as qm-demo SFU
+    B1->>GW: POST /session/register {room}
+    GW-->>B1: {sid, iceServers[STUN]}   # 仅 STUN，无 TURN
+    B2->>GW: POST /session/register {room}
+    GW-->>B2: {sid, iceServers[STUN]}
+    B1->>ST: STUN 绑定请求 → 发现公网映射
+    B2->>ST: STUN 绑定请求 → 发现公网映射
+    B1->>GW: POST /session/{sid}/sdp（offer）
+    GW-->>SFU: 读 browser SDP
+    SFU-->>B2: GET /session/{sid}/sdp（offer）
+    B2->>GW: POST /session/{sid}/sdp（answer）
+    GW-->>B1: GET /session/{sid}/sdp（answer）
+    B1->>GW: POST /session/{sid}/ice（candidates）
+    GW-->>B2: GET /session/{sid}/peer-ice
+    Note over B1,SFU: ICE 打洞成功 → srflx 候选直连媒体互通（TURN 仅兜底）
+</div></div>
+<p><strong>⑤-丙 +1 场景视图·情况三：公网 TURN 中继</strong>——关键用例「公网双人进同一房间」。信令走网关，但 host 候选出不去，ICE 必须经 TURN 中继兜底（TCP 5349 放通）；TURN 临时凭证由后端按 <code>static_auth_secret</code> 签发下发。</p>
+<div class="diag"><div class="mermaid">
+sequenceDiagram
+    autonumber
+    participant B1 as 浏览器 A（公网）
+    participant B2 as 浏览器 B（公网）
+    participant GW as ICE 网关 8083
+    participant SFU as qm-demo SFU
+    participant TR as QuickRelay TURN
+    B1->>GW: POST /session/register {room}
+    GW-->>B1: {sid, iceServers[STUN+TURN临时凭证]}
+    B2->>GW: POST /session/register {room}
+    GW-->>B2: {sid, iceServers[...]}
+    B1->>GW: POST /session/{sid}/sdp（offer）
+    GW-->>SFU: 读 browser SDP
+    SFU-->>B2: GET /session/{sid}/sdp（offer）
+    B2->>GW: POST /session/{sid}/sdp（answer）
+    GW-->>B1: GET /session/{sid}/sdp（answer）
+    B1->>GW: POST /session/{sid}/ice（candidates）
+    GW-->>B2: GET /session/{sid}/peer-ice
+    B1->>TR: ICE 候选交换（TURN 中继）
+    B2->>TR: ICE 候选交换（TURN 中继）
+    Note over B1,SFU: ICE/DTLS/SRTP 建立 → 媒体互通
+</div></div>
+<h3 id="3-5-配置示例视图">3.5 配置示例视图（配置段 → 消费组件）</h3>
+<p>第 4+1 视图回答「系统如何构成/运行/部署」，但工程实践还要回答「<strong>配置从哪来、被谁消费</strong>」。本视图补上这一视角：先看配置加载管线，再看公网参会场景最关键的 <code>[ice]</code> 段如何落到三个消费者。</p>
+<p><strong>⑥ 配置加载管线与 <code>[ice]</code> 分发</strong>——<code>config/default.toml</code> 是基线，<code>config/local.json</code>（可选）与 <code>QM_</code> 环境变量逐层覆盖，最终合并进 <code>qm_common::AppConfig</code>；其中 <code>[ice]</code> 段被三处消费。</p>
+<div class="diag"><div class="mermaid">
+flowchart TB
+    subgraph SRC["配置来源（后者覆盖前者）"]
+        S1["config/default.toml"]
+        S2["config/local.json（可选）"]
+        S3["QM_SECTION_FIELD 环境变量"]
+    end
+    MERGE["qm_common::config 合并<br/>→ AppConfig"]
+    subgraph ICE["[ice] 段消费组件"]
+        C1["qm-signaling::ice_gateway<br/>/session/register 签发临时凭证<br/>→ iceServers 下发浏览器"]
+        C2["qm-demo::interop<br/>SFU 侧构造 RTCIceServer<br/>（STUN + TURN 临时凭证）"]
+        C3["前端 meet.html<br/>buildIceServers() 优先用<br/>后端下发的 iceServers"]
+    end
+    S1 --> MERGE
+    S2 --> MERGE
+    S3 --> MERGE
+    MERGE --> ICE
+    style SRC fill:#131c2e,stroke:#2c3e5a,color:#e2e8f0
+    style ICE fill:#131c2e,stroke:#2c3e5a,color:#e2e8f0
+</div></div>
+<p><strong>⑦ <code>[ice]</code> 公网参会填写示例</strong>（真实字段名，与 <code>IceSettings</code> 一一对应）——参会端在公网、SFU 部署在带公网 IP 的服务器时，按此填写即可，浏览器零配置接入。</p>
+<div class="diag"><div class="mermaid">
+flowchart LR
+    subgraph T["config/default.toml 的 [ice] 段"]
+        F1["stun_urls = [&quot;stun:120.48.95.95:3478&quot;]<br/>STUN 打洞"]
+        F2["turn_urls = [&quot;turn:120.48.95.95:5349?transport=tcp&quot;]<br/>TURN over TLS 中继"]
+        F3["static_auth_secret = &quot;&lt;48-hex&gt;&quot;<br/>HMAC-SHA1 临时凭证密钥"]
+        F4["turn_ttl = 600<br/>临时凭证有效期（秒），0=默认600"]
+        F5["turn_realm = &quot;quickrelay&quot;<br/>TURN realm"]
+    end
+    E["ephemeral_enabled()<br/>static_auth_secret 非空<br/>→ 启用临时凭证"]
+    F1 --> E
+    F2 --> E
+    F3 --> E
+    F4 --> E
+    F5 --> E
+    style T fill:#131c2e,stroke:#2c3e5a,color:#e2e8f0
+</div></div>
+<pre><code class="language-toml">[ice]
+# 内网 STUN/TURN 穿透配置（对接 QuickRelay）
+stun_urls = []            # 内网直连：留空
+turn_urls = []            # 内网直连：留空
+force_relay = false       # 仅公网强制中继时置 true
+
+# ---- 公网参会场景（TURN 临时凭证，密钥不下发浏览器）----
+stun_urls = ["stun:120.48.95.95:3478"]
+turn_urls = ["turn:120.48.95.95:5349?transport=tcp"]  # TURN over TLS 需放通 TCP 5349
+static_auth_secret = "&lt;48-hex-密钥&gt;"   # QuickRelay static-auth-secret
+turn_ttl = 600            # 临时凭证有效期（秒），0 = 默认 600
+turn_realm = "quickrelay"</code></pre>
+<p><strong>字段 → 消费组件对应表</strong>：</p>
+<table>
+<thead><tr><th>配置字段</th><th>解析者</th><th>消费者</th><th>用途</th></tr></thead>
+<tbody>
+<tr><td><code>stun_urls</code> / <code>turn_urls</code></td><td><code>qm_common::config</code></td><td>网关 <code>ice_gateway</code>、SFU <code>interop</code></td><td>ICE 候选收集与中继服务器列表</td></tr>
+<tr><td><code>static_auth_secret</code></td><td><code>qm_common::config</code></td><td><code>ice_dispatch::issue_ephemeral_turn_cred</code></td><td>HMAC-SHA1 签发一次性 TURN 凭证，密钥不下发浏览器</td></tr>
+<tr><td><code>turn_ttl</code></td><td><code>qm_common::config</code></td><td>同上</td><td>临时凭证有效期，0 = 600 秒</td></tr>
+<tr><td><code>turn_realm</code></td><td><code>qm_common::config</code></td><td>网关响应体（保留字段）</td><td>TURN realm 标识</td></tr>
+<tr><td><code>turn_username</code> / <code>turn_credential</code></td><td><code>qm_common::config</code></td><td>网关、SFU（回退路径）</td><td>静态长期凭证（未设 <code>static_auth_secret</code> 时回退）</td></tr>
+<tr><td><code>force_relay</code></td><td><code>qm_common::config</code></td><td>前端 <code>meet.html</code></td><td>提示浏览器 <code>iceTransportPolicy: "relay"</code></td></tr>
+<tr><td><code>bind_host</code>（<code>[network]</code>）</td><td><code>qm_common::config</code></td><td>网关 / SFU 监听地址</td><td>须为本机真实网卡 IP 或 <code>0.0.0.0</code>，否则启动即崩（os error 10049）</td></tr>
+</tbody>
+</table>
+<p><strong>前端 STUN/TURN 输入框：何时留空、何时手填</strong>——界面（<code>web/room/index.html</code> 与 <code>docs/meet.html</code>）的「高级网络配置」面板里留了 STUN/TURN 地址与 TURN 用户名/密码四个输入框，这是<strong>降级通道</strong>，不是主路径。优先级写在 <code>connectViaIceGateway</code> 里：</p>
+<pre><code>let iceServers = buildIceServers();            // 先用前端手填的
+if (Array.isArray(reg.iceServers) &amp;&amp; reg.iceServers.length) {
+  iceServers = reg.iceServers;                // 网关下发 → 覆盖手填（优先）
+}</code></pre>
+<table>
+<thead><tr><th>场景</th><th>STUN/TURN 输入框</th><th>TURN 用户名/密码</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><strong>后端已配 <code>[ice]</code>（推荐）</strong></td><td><strong>留空</strong></td><td><strong>留空</strong></td><td>网关 register 后下发 <code>iceServers</code>（含 HMAC 一次性凭证）并覆盖此处；密钥不下发浏览器</td></tr>
+<tr><td><strong>内网直连</strong></td><td><strong>留空</strong></td><td><strong>留空</strong></td><td><code>iceServers=[]</code>，host 候选直连（Epic 约束 3/5 的默认形态）</td></tr>
+<tr><td><strong>后端未配 <code>[ice]</code>，临时手测</strong></td><td>填 <code>turn:…?transport=…</code></td><td>填静态凭证</td><td>唯一必须手填的场景；无后端签发，只能用 long-term 静态凭证</td></tr>
+<tr><td><strong>WebSocket 信令模式</strong></td><td>填地址</td><td>填凭证</td><td><code>connectViaSignaling</code> 走 WS，没有 register 响应体可读，<strong>无后端下发渠道</strong>，只能手填</td></tr>
+</tbody>
+</table>
+<blockquote>
+<p>⚠️ <strong>手填 TURN 时用户名/密码必须一并填</strong>：浏览器会拒绝无 <code>username</code>/<code>credential</code> 的 TURN server。且不要把手填当常规路径——静态长期凭证会明文暴露在页面上，正是 <code>static_auth_secret</code> 临时凭证方案要消除的风险。</p>
+</blockquote>
+<p>界面上已在该输入框组下方内嵌提示（<code>field-hint</code> 样式）：「通常留空即可 —— 后端网关 register 成功时会把 <code>config.ice</code> 配置的 STUN/TURN（含一次性 TURN 临时凭证）自动下发给浏览器并覆盖此处」。</p>
 <hr />
 <h2 id="4-各-crate-模块实现详解">4. 各 Crate 模块实现详解</h2>
 <h2 id="4-1-qm-common-公共基础">4.1 <code>qm-common</code> — 公共基础</h2>
@@ -605,8 +938,98 @@ flowchart TB
 <pre><code class="language-json">{&quot;t&quot;:&quot;offer&quot;,  &quot;room&quot;:&quot;qm-1024&quot;, &quot;peer&quot;:&quot;client-a&quot;, &quot;seq&quot;:2, &quot;to&quot;:&quot;client-b&quot;, &quot;sdp&quot;:&quot;v=0\no=...\n&quot;, &quot;kind&quot;:&quot;offer&quot;}
 {&quot;ok&quot;:true, &quot;to&quot;:&quot;client-b&quot;, &quot;from&quot;:&quot;client-a&quot;, &quot;type&quot;:&quot;ice&quot;, &quot;candidate&quot;:&quot;...&quot;, &quot;seq&quot;:4}
 </code></pre>
+<h3 id="4-2-1b-ws-信令模式下的-stun-turn-配置">4.2.1b WS 信令模式下的 STUN/TURN 配置</h3>
+<p><strong>核心差异</strong>：WS 模式与 HTTP 网关模式的 ICE 服务器来源<strong>根本不同</strong>。WS 报文（<code>WsRequest</code>，<code>ws.rs:125-152</code>）的字段是 <code>t/room/peer/to/sdp/kind/candidate/sdpMid/sdpMLineIndex/seq</code> —— <strong>没有任何 <code>iceServers</code> 字段</strong>，<code>WsState</code> / <code>WsRouter</code> 也不持有 <code>IceSettings</code>。因此 WS 模式下<strong>后端没有下发 ICE 配置的通道</strong>，浏览器只能自己构造 <code>iceServers</code>（前端 <code>connectViaSignaling</code> 里就是 <code>const iceServers = buildIceServers()</code>，无 <code>reg.iceServers</code> 覆盖分支）。</p>
+<div class="diag"><div class="mermaid">
+flowchart TB
+    subgraph HTTP_MODE["HTTP 网关模式（POST /session/register）"]
+        B1["浏览器 meet.html"] -->|"register"| G1["ICE 网关 8083"]
+        G1 -->|"① 读 config.ice"| CFG1["IceSettings<br/>static_auth_secret"]
+        CFG1 -->|"② HMAC-SHA1 签发<br/>一次性临时凭证"| G1
+        G1 -->|"③ iceServers 下发<br/>含 TURN 临时凭证"| B1
+        B1 -->|"④ 浏览器零配置"| PC1["RTCPeerConnection<br/>iceServers = 后端下发"]
+    end
+    subgraph WS_MODE["WebSocket 信令模式（ws.rs）"]
+        B2["浏览器 meet.html"] -->|"join"| W1["WsRouter 8081"]
+        W1 -.->|"⚠️ WsRequest 无 iceServers 字段<br/>WsState 不持有 IceSettings<br/>→ 后端无下发通道"| B2
+        B2 -->|"手填地址 + 静态凭证"| PC2["RTCPeerConnection<br/>iceServers = buildIceServers()"]
+    end
+    style HTTP_MODE fill:#131c2e,stroke:#3a9d5d,color:#e2e8f0
+    style WS_MODE fill:#0f1626,stroke:#c9a227,color:#e2e8f0
+    style CFG1 fill:#1b2b3a,stroke:#34d399,color:#e2e8f0
+</div></div>
+<p><strong>三种配置方式对比</strong>：</p>
+<table>
+<thead><tr><th>方式</th><th>适用模式</th><th>前端 STUN/TURN 框</th><th>TURN 用户名/密码</th><th>安全性</th></tr></thead>
+<tbody>
+<tr><td><strong>后端 <code>config.ice</code> 下发（推荐）</strong></td><td>HTTP 网关模式</td><td><strong>留空</strong>（被覆盖）</td><td><strong>留空</strong></td><td>✅ HMAC 一次性临时凭证，密钥不下发浏览器</td></tr>
+<tr><td><strong>前端手填静态凭证</strong></td><td>WS 信令模式（<strong>唯一可用方式</strong>）</td><td>填 <code>turn:…?transport=…</code></td><td>填 <code>turn_username</code>/<code>turn_credential</code></td><td>⚠️ 静态长期凭证明文暴露在页面，有泄露风险</td></tr>
+<tr><td>内网直连（不配 TURN）</td><td>两种模式皆可</td><td>留空</td><td>留空</td><td>✅ host 候选直连，无凭证泄露面</td></tr>
+</tbody>
+</table>
+<p><strong>WS 模式配置步骤</strong>：</p>
+<div class="diag"><div class="mermaid">
+flowchart LR
+    A["① 部署 QuickRelay<br/>（如 turn:120.48.95.95:5349?transport=tcp）"] --> B["② 放通防火墙<br/>8081（WS 信令）+ 5349（TURN）"]
+    B --> C["③ 生成静态长期凭证<br/>turn_username / turn_credential"]
+    C --> D["④ 前端「高级网络配置」手填<br/>STUN/TURN 地址 + 用户名 + 密码"]
+    D --> E["⑤ connectViaSignaling<br/>用 buildIceServers() 构造<br/>iceServers 交给 RTCPeerConnection"]
+    E --> F["⑥ join 房间<br/>offer/answer + ice-candidate<br/>经 WsRouter fan_out"]
+    style A fill:#131c2e,stroke:#3a9d5d,color:#e2e8f0
+    style E fill:#0f2027,stroke:#34d399,color:#e2e8f0
+    style D fill:#1b2b3a,stroke:#c9a227,color:#e2e8f0
+</div></div>
+<blockquote>
+<p>⚠️ <strong>WS 模式不建议用 HMAC 临时凭证</strong>：HMAC 签名需要持有 <code>static_auth_secret</code>，但 WS 前端是浏览器端 JS，不能把密钥下发到页面（否则等于泄露密钥）。所以 WS 模式下 STUN/TURN <strong>必须</strong>用手填的静态长期凭证（long-term），或干脆走内网直连。若必须公网互通且在意安全性，<strong>建议改用 HTTP 网关模式</strong>（<code>POST /session/register</code> 走后端 <code>config.ice</code> 下发一次性临时凭证）。</p>
+</blockquote>
+<p><strong>与 HTTP 网关模式的取舍</strong>：HTTP 网关模式是<strong>唯一</strong>能安全支撑公网 TURN 的场景（后端签名 + 密钥不下发）；WS 模式更适合内网或跨 NAT 打洞场景（STUN 无需凭证，直接手填 <code>stun:…</code> 即可）。若你的部署既有 HTTP 网关又有 WS 信令，建议在 WS 模式下只配 STUN（无需密码），TURN 公网场景引导用户走 HTTP 网关模式。</p>
+<p><strong>具体示例（可直接照抄）</strong>——WS 模式跨 NAT 打洞，只配 STUN + 一个 TURN 兜底：</p>
+<p><strong>① 后端 <code>config/default.toml</code> 的 <code>[ice]</code> 段</strong>（静态长期凭证，供 WS 前端照抄；STUN 无需凭证）：</p>
+<pre><code class="language-toml">[ice]
+stun_urls = ["stun:120.48.95.95:3478"]
+turn_urls = ["turn:120.48.95.95:5349?transport=tcp"]
+# ↓ WS 模式前端手填时需要的静态长期凭证（long-term）；
+#   HTTP 网关模式走 HMAC 临时凭证时这两项留空。
+turn_username = "alice"
+turn_credential = "s3cr3t-cred-42"
+static_auth_secret = ""    # WS 模式留空（不下发 HMAC 密钥到浏览器）
+turn_ttl = 0
+turn_realm = "quickrelay"</code></pre>
+<p><strong>② 前端「高级网络配置」手填值</strong>（<code>connectViaSignaling</code> 读取，<code>web/room/index.html:1341-1361</code>）：</p>
+<table>
+<thead><tr><th>输入框</th><th>填入值</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>STUN/TURN</td><td><code>stun:120.48.95.95:3478</code><br/>（换行）<code>turn:120.48.95.95:5349?transport=tcp</code></td><td>多行/逗号/分号分隔均可（<code>split(/[\n,;]+/)</code>）；每行必须以 <code>stun:</code>/<code>turn:</code>/<code>stuns:</code>/<code>turns:</code> 开头，否则被跳过</td></tr>
+<tr><td>TURN 用户名</td><td><code>alice</code></td><td>该行对<strong>所有</strong> TURN 行生效</td></tr>
+<tr><td>TURN 密码</td><td><code>s3cr3t-cred-42</code></td><td>同上；不填则浏览器拒绝该 TURN server</td></tr>
+</tbody>
+</table>
+<p><strong>③ 前端构造出的 <code>iceServers</code></strong>（<code>buildIceServers()</code> 的输出，交给 <code>RTCPeerConnection</code>）：</p>
+<pre><code class="language-json">[
+  { "urls": ["stun:120.48.95.95:3478"] },
+  { "urls": ["turn:120.48.95.95:5349?transport=tcp"],
+    "username": "alice", "credential": "s3cr3t-cred-42" }
+]</code></pre>
+<blockquote>
+<p>💡 <strong>只配 STUN 时的最简填法</strong>：STUN/TURN 框只填 <code>stun:120.48.95.95:3478</code> 一行，TURN 用户名/密码<strong>都留空</strong>——STUN 无需凭证，输出 <code>[{"urls":["stun:..."]}]</code>。这是 WS 模式下最省事、也最安全（无凭证明文）的方案，适合 NAT 打洞能成功的场景；打洞失败时才需加上 TURN 那两行并补齐凭证。</p>
+</blockquote>
 <h3 id="4-2-2-jwt-鉴权-auth-rs">4.2.2 JWT 鉴权（<code>auth.rs</code>）</h3>
 <p><code>verify()</code> 解析 <code>Bearer</code> token，校验 <code>iss/aud/exp</code>；<code>check_subject_domain</code> 校验 <code>sub</code> 域名白名单。<code>Identity{user_id,display_name,domain,role}</code>。<code>jwt_active=false</code> 跳过（开发模式）。</p>
+<div class="diag"><div class="mermaid">
+flowchart TB
+    REQ(["HTTP 请求<br/>Authorization: Bearer <token>"]) --> ACT{"jwt_active ?"}
+    ACT -->|"false（开发模式）"| PASS["直接放行<br/>不校验 token"]
+    ACT -->|"true"| PARS["解析 Bearer token"]
+    PARS --> JWT["JWT 验签<br/>jwt_secret(≥32字节)<br/>HS256"]
+    JWT --> ISS{"iss / aud / exp<br/>校验 ?"}
+    ISS -->|"任一失败"| R401["401 Unauthorized"]
+    ISS -->|"通过"| DOM{"check_subject_domain<br/>sub 域名白名单 ?"}
+    DOM -->|"不在白名单"| R401
+    DOM -->|"通过"| ID["构造 Identity<br/>user_id / display_name / domain / role"]
+    ID --> NEXT["进入房间/信令路由"]
+    style PASS fill:#0f2027,stroke:#34d399,color:#e2e8f0
+    style R401 fill:#2a1519,stroke:#f87171,color:#e2e8f0
+</div></div>
 <h3 id="4-2-3-房间生命周期-rooms-rs">4.2.3 房间生命周期（<code>rooms.rs</code>）</h3>
 <p><code>Room</code>（<code>room_id/members/created_at/last_active/grace_until/is_approved</code>），<code>join()</code>（容量 + 审批）、<code>leave()</code>（<code>grace_until</code> 宽限期 + 空房回收）、<code>snapshot()</code>、<code>count()/is_empty()/touch()</code>。</p>
 <h3 id="4-2-4-ice-网关与静态页-ice_gateway-rs">4.2.4 ICE 网关与静态页（<code>ice_gateway.rs</code>）</h3>
@@ -764,63 +1187,236 @@ flowchart LR
 </thead>
 <tbody>
 <tr>
-<td><code>router.rs</code></td>
-<td>按 <code>room_id</code> 路由 inbound RTP</td>
-<td><code>SfuRouter</code>/<code>SfuRoom</code>（<code>register/route/drop</code>）</td>
+<td><code>track.rs</code></td>
+<td>轨道状态（SFU 与 MCU 的本质区别载体）</td>
+<td><code>Track</code>、<code>TrackId</code>、<code>TrackKind</code>、<code>TrackState</code>（<code>Live/Ended</code>）、<code>TrackRegistry</code>（<code>publish/subscribe/peer_left</code>）</td>
 </tr>
 <tr>
 <td><code>forwarding.rs</code></td>
-<td>帧转发给订阅者 + 选层</td>
-<td><code>Forwarding</code>（<code>select_simulcast_layer</code>）</td>
+<td>选择性转发决策</td>
+<td><code>decide(track)</code>、<code>ForwardDecision</code>、<code>ForwardStats</code>、<code>simulate_forward_batch</code></td>
+</tr>
+<tr>
+<td><code>router.rs</code></td>
+<td>纯函数路由分发（HTTP 无关）</td>
+<td><code>SfuRouter</code>、<code>SfuRouteResult</code>（12 条路由，错误码 404/405/409）</td>
 </tr>
 <tr>
 <td><code>pipeline.rs</code></td>
-<td>编解码管线</td>
-<td><code>Pipeline</code>（<code>push_packet→depacketize→frame→repacketize</code>）、<code>PipelineStage</code></td>
+<td>房间媒体管线装配</td>
+<td><code>RoomMediaPipeline</code>（BWE + Simulcast/Dynacast + E2EE 装配）</td>
 </tr>
 <tr>
 <td><code>bwe.rs</code></td>
 <td>GCC 带宽估计</td>
-<td><code>BweEstimator</code>/<code>AimdRateController</code>/<code>trendline</code>/<code>RtcpTransportWideCc</code></td>
+<td><code>BandwidthEstimator</code>（<code>on_feedback</code> 内含三段式 AIMD）；<code>min/max_kbps</code> 默认 200/4000</td>
 </tr>
 <tr>
 <td><code>simulcast.rs</code></td>
-<td>多层自适应</td>
-<td><code>SimulcastLayer</code>（<code>L0/L1/L2</code>、<code>rid</code>、<code>quality</code>）、<code>select_layer(bw)</code></td>
-</tr>
-<tr>
-<td><code>e2ee.rs</code></td>
-<td>端到端加密</td>
-<td><code>E2ee</code>（<code>encrypt/decrypt</code>）、<code>Ratchet</code>、<code>FrameCrypto</code>、<code>E2eeKey</code></td>
-</tr>
-<tr>
-<td><code>hwaccel.rs</code></td>
-<td>硬件加速探测</td>
-<td><code>HwAccel</code>（<code>decoder_type</code>、<code>ffmpeg_hw</code>：<code>D3D11VA/VAAPI/CUDA</code>）</td>
-</tr>
-<tr>
-<td><code>capacity.rs</code></td>
-<td>容量管控</td>
-<td><code>CapacityManager</code>（<code>admit/limit</code>，<code>max_rooms/max_participants</code>）</td>
-</tr>
-<tr>
-<td><code>ice.rs</code></td>
-<td>SFU 侧 ICE</td>
-<td><code>IceController</code>（<code>handle_candidate/select_pair</code>）</td>
+<td>多层自适应 + Dynacast</td>
+<td><code>SimulcastLayer</code>（<code>Low/Mid/High</code>，RID <code>q/h/f</code>）、<code>SimulcastLayer::for_bandwidth</code>、<code>SimulcastRouter</code>（<code>active_layers/dynacast_saved_kbps/should_forward</code>）</td>
 </tr>
 <tr>
 <td><code>recovery.rs</code></td>
-<td>丢包恢复</td>
-<td><code>Recovery</code>（<code>NackQueue</code>、<code>Fec</code>、<code>keyframe_request→PLI</code>）</td>
+<td>NACK 重传 + FEC 前向纠错（RFC 4585 / 5105）</td>
+<td><code>NackCache</code>（<code>NACK_WINDOW=512</code>）、<code>FecGroup</code>（<code>FEC_GROUP_SIZE=5</code>）、<code>FecPacket</code>、<code>NackRequest</code>、<code>RecoveryMode</code>（<code>Nack/NackFec/FecOnly</code>）、<code>evaluate_recovery</code>、<code>RecoveryStats</code></td>
 </tr>
 <tr>
-<td><code>track.rs</code></td>
-<td>轨道状态</td>
-<td><code>SfuTrack</code>（<code>ssrc/codec/layers/last_keyframe/on_keyframe_needed</code>）</td>
+<td><code>e2ee.rs</code></td>
+<td>端到端加密（密文透传）</td>
+<td><code>E2eeKeyEpoch</code>（<code>key_id/ratchet_generation</code>，<code>ratchet()</code>）、<code>inspect_e2ee_frame</code>、常量 <code>E2EE_TRAILER_MAGIC=0xE2</code></td>
+</tr>
+<tr>
+<td><code>hwaccel.rs</code></td>
+<td>硬件加速与 CPU 降级</td>
+<td><code>HwBackend</code>（<code>Nvenc/Qsv/Amf/VideoToolbox/Vaapi/Cpu</code>）、<code>Platform</code>、<code>HwAvailability</code>、<code>CodecPath</code>、<code>select_codec_path</code>、<code>HwAccelStats</code></td>
+</tr>
+<tr>
+<td><code>capacity.rs</code></td>
+<td>容量压测（纯函数推演）</td>
+<td><code>CapacityConfig</code>、<code>BenchmarkReport</code>、<code>simulate_capacity</code>（CPU/内存/带宽三模型）</td>
+</tr>
+<tr>
+<td><code>ice.rs</code></td>
+<td>ICE 服务器选择与 NAT 推演</td>
+<td><code>IceConfig</code>、<code>IceServer</code>、<code>IceServerKind</code>、<code>NatType</code>、<code>select_ice_servers</code>、<code>simulate_nat</code>、<code>validate(&CIDR)</code></td>
 </tr>
 </tbody>
 </table>
-<p><strong>Simulcast 分层</strong>（<code>select_layer(bw)</code> 按带宽选层）：360p/720p/1080p 三层，无人订阅自动停推（Dynacast，省上行带宽）。</p>
+<p><strong>选择性转发决策</strong>（<code>forwarding::decide(track)</code>）是 SFU 与 MCU 取舍的落点：SFU 不做解码混流，只判断"这条轨道还要不要转、转给谁"，把原始 RTP 逐包直转，CPU 恒定、带宽随订阅者数线性增长。</p>
+<div class="diag"><div class="mermaid">
+flowchart TB
+    IN(["收到一个 RTP 包<br/>携带 track_id"]) --> LOAD["TrackRegistry 查轨道"]
+    LOAD --> Q1{"track.state<br/>== Ended ?"}
+    Q1 -->|"是（发布者已离开<br/>不再收新媒体）"| SKIP1["跳过：track ended<br/>不产生任何转发字节"]
+    Q1 -->|"否"| Q2{"subscribers<br/>为空 ?"}
+    Q2 -->|"是（Dynacast 可停推）"| SKIP2["跳过：no subscribers"]
+    Q2 -->|"否"| FWD["按订阅者集合逐个直转<br/>原始 RTP 不重编码"]
+    FWD --> STAT["ForwardStats：bytes 按<br/>recipients 数乘算"]
+    style SKIP1 fill:#2a1519,stroke:#f87171,color:#e2e8f0
+    style SKIP2 fill:#2a1519,stroke:#f87171,color:#e2e8f0
+    style FWD fill:#0f2027,stroke:#34d399,color:#e2e8f0
+</div></div>
+<p><strong>轨道状态机</strong>（<code>track::TrackState</code>）只有两态，但真正的复杂度在 <code>peer_left</code> 的三步清理：这一步保证"某订阅者退订只影响它订阅的轨道"，是验收标准 2 的隔离性载体。</p>
+<div class="diag"><div class="mermaid">
+stateDiagram-v2
+    [*] --> Live: publish() 生成 UUID v4<br/>track_id 插入房间映射
+    Live --> Live: subscribe / unsubscribe<br/>（只改本轨道订阅集合）
+    Live --> Ended: publisher 发布结束<br/>或 peer_left 触发 end()
+    Ended --> [*]: 无订阅者则被 GC<br/>retain() 清理
+    note right of Live
+        禁止订阅自己发布的轨道
+        （SFU 不做环回，返回 Err）
+    end note
+    note right of Ended
+        peer_left 三步清理：
+        ① 从所有轨道退订该 peer
+        ② end() 该 peer 发布的全部轨道
+        ③ retain() 移除「Ended 且
+           无订阅者」的轨道
+        房间空则整房删除
+    end note
+</div></div>
+<p><strong>Simulcast 选层与 Dynacast</strong>（<code>SimulcastLayer::for_bandwidth</code> + <code>SimulcastRouter</code>）：BWE 估计的码率直接映射成层，三层用 RFC 8853 的 RID（q/h/f）标识；Dynacast 反过来——从"当前有哪些层被订阅"反推发布者侧哪些层可以停推。</p>
+<div class="diag"><div class="mermaid">
+flowchart LR
+    BW(["estimated_kbps"]) --> S1{">= 2000 ?"}
+    S1 -->|"是"| H["High<br/>1080p · 2000kbps<br/>Rid f"]
+    S1 -->|"否"| S2{">= 900 ?"}
+    S2 -->|"是"| M["Mid<br/>720p · 900kbps<br/>Rid h"]
+    S2 -->|"否"| L["Low<br/>360p · 300kbps<br/>Rid q"]
+    H --> SUB["SimulcastRouter<br/>sub_id -> layer"]
+    M --> SUB
+    L --> SUB
+    SUB --> ACT["active_layers()<br/>有订阅者的层集合"]
+    ACT --> DYN["未订阅的层 → 发布者停推<br/>saved = 3200 − Σ活跃层"]
+    SUB --> MATCH{"should_forward(sub, layer)"}
+    MATCH -->|"层精确匹配"| OK["转发该层"]
+    MATCH -->|"不匹配"| DROP["丢弃（只转期望层）"]
+    style H fill:#0f2027,stroke:#34d399,color:#e2e8f0
+    style L fill:#0f2027,stroke:#38bdf8,color:#e2e8f0
+    style DROP fill:#2a1519,stroke:#f87171,color:#e2e8f0
+</div></div>
+<p><strong>房间媒体管线装配</strong>（<code>pipeline::RoomMediaPipeline</code>）把上面三个机制 wire 到一个房间发布者上，并暴露出完整的"收包即决策"两阶段。</p>
+<div class="diag"><div class="mermaid">
+flowchart TB
+    subgraph STAGE_A["阶段 A：RTCP 反馈 → 订层"]
+        A1["on_rtcp_feedback(sub_id)"] --> A2["懒建 BandwidthEstimator<br/>2000 / 200 / 4000"]
+        A2 --> A3["on_feedback(loss, delay)"]
+        A3 --> A4["recommended_layer()"]
+        A4 --> A5["simulcast.subscribe(sub, layer)"]
+    end
+    subgraph STAGE_B["阶段 B：发包时二次判定"]
+        B1["should_forward_packet<br/>(sub_id, layer, payload)"] --> B2{"Simulcast 层<br/>匹配该 sub ?"}
+        B2 -->|"否"| NO1["拒绝"]
+        B2 -->|"是"| B3{"E2EE 开启 ?"}
+        B3 -->|"否"| YES["转发密文/明文"]
+        B3 -->|"是"| B4{"inspect_e2ee_frame<br/>key_id == 当前 epoch ?"}
+        B4 -->|"否"| NO2["拒绝（旧 key 或非法帧）"]
+        B4 -->|"是"| YES
+    end
+    STAGE_A --> STAGE_B
+    style YES fill:#0f2027,stroke:#34d399,color:#e2e8f0
+    style NO1 fill:#2a1519,stroke:#f87171,color:#e2e8f0
+    style NO2 fill:#2a1519,stroke:#f87171,color:#e2e8f0
+</div></div>
+<p><strong>E2EE 端到端加密</strong>（<code>e2ee::inspect_e2ee_frame</code>）：SFU 永不解密 payload，只校验帧尾 4 字节 metadata 后透传不透明密文。密钥材料始终留在客户端端点，服务端零信任。</p>
+<div class="diag"><div class="mermaid">
+flowchart LR
+    FRAME(["不透明帧<br/>[... 密文, iv_len, key_id, 0xE2]"]) --> C1{"len >= 4 ?"}
+    C1 -->|"否"| BAD["None<br/>非法帧"]
+    C1 -->|"是"| C2{"末字节<br/>== 0xE2 ?"}
+    C2 -->|"否"| BAD
+    C2 -->|"是"| C3{"iv_len != 0<br/>且 iv_len+3 < n ?"}
+    C3 -->|"否"| BAD
+    C3 -->|"是"| OK[("Some((key_id, iv_len))<br/>不解密·不触碰密文")]
+    RATCHET["成员离房 → epoch.ratchet()<br/>key_id 与 ratchet_generation<br/>同时 wrapping_add(1)"] --> INVALID["旧 key_id 的帧<br/>立即被拒"]
+    style OK fill:#0f2027,stroke:#34d399,color:#e2e8f0
+    style BAD fill:#2a1519,stroke:#f87171,color:#e2e8f0
+    style INVALID fill:#2a1519,stroke:#f87171,color:#e2e8f0
+</div></div>
+<p><strong>弱网恢复决策</strong>（<code>recovery::evaluate_recovery</code>）：先让 FEC 救"组内恰好丢 1 个包"的场景（XOR 数学限制），其余落 NACK 重传。这是验收标准 1「30% 丢包下音频无中断」的计量逻辑载体。</p>
+<div class="diag"><div class="mermaid">
+flowchart TB
+    RX(["接收端检测到序列号缺口<br/>detect_loss(received_seqs)"]) --> DEC{"evaluate_recovery<br/>按 mode 决策"}
+    DEC -->|"NackFec（默认）"| FECQ{"丢包所在 FEC 组<br/>恰好只丢 1 个 ?"}
+    FECQ -->|"是（XOR 可恢复）"| FECREC["FEC 恢复<br/>try_fec_recover"]
+    FECQ -->|"否（丢 >= 2 或不在组）"| NACKQ{"NACK 缓存窗口 512<br/>且重传次数 < max_retries ?"}
+    NACKQ -->|"是"| NACK["NACK 重传<br/>handle_nack"]
+    NACKQ -->|"否"| LOST["不可恢复<br/>实际丢包"]
+    DEC -->|"FecOnly"| FECREC
+    DEC -->|"Nack"| NACKQ
+    FECREC --> STAT["RecoveryStats"]
+    NACK --> STAT
+    LOST --> STAT
+    STAT --> CHK{"音频有效丢包 < 1%<br/>视频 < 5% ?"}
+    CHK -->|"是"| PASS["无中断 / 无长时间卡顿"]
+    CHK -->|"否"| FAIL["需要更激进恢复"]
+    style FECREC fill:#0f2027,stroke:#34d399,color:#e2e8f0
+    style NACK fill:#0f2027,stroke:#38bdf8,color:#e2e8f0
+    style LOST fill:#2a1519,stroke:#f87171,color:#e2e8f0
+</div></div>
+<p><strong>硬件加速与 CPU 降级</strong>（<code>hwaccel::select_codec_path</code>）：按平台给后端优先级，逐个注入探测闭包，第一个可用即胜出；全败才降级 CPU 软编，且<strong>不重启服务</strong>。</p>
+<div class="diag"><div class="mermaid">
+flowchart TB
+    PLAT["detect_platform()<br/>由 cfg(target_os) 编译期决定"] --> CAND["candidate_backends(platform)<br/>优先级列表"]
+    CAND --> P1["NVENC · QSV · AMF · CPU<br/>（Windows）"]
+    CAND --> P2["VAAPI · CPU<br/>（Linux）"]
+    CAND --> P3["VideoToolbox · CPU<br/>（macOS）"]
+    P1 --> PROBE{"逐个用 hw_probe 探测<br/>跳过 Cpu"}
+    P2 --> PROBE
+    P3 --> PROBE
+    PROBE -->|"有可用"| HW["CodecPath::hardware<br/>GPU 硬编"]
+    PROBE -->|"全败"| SW["CodecPath::software<br/>降级 CPU 软编<br/>reason 聚合各后端失败原因"]
+    HW --> RAT["hw_ratio = hw / (hw + sw)"]
+    SW --> RAT
+    RAT --> FB["fallback_count 计数<br/>降级计量点"]
+    style HW fill:#0f2027,stroke:#34d399,color:#e2e8f0
+    style SW fill:#2a1519,stroke:#fbbf24,color:#e2e8f0
+</div></div>
+<p><strong>容量瓶颈判定</strong>（<code>capacity::simulate_capacity</code>）：验收标准 3「单服 ≥200 路 1080p@30fps、端到端 ≤200ms」的纯函数推演层，不启动真实服务。</p>
+<div class="diag"><div class="mermaid">
+flowchart TB
+    CFG["CapacityConfig 默认<br/>200 流 · 1080p30 · 4Mbps<br/>subs_per_stream=4 · recovery on"] --> CPU["CPU 模型<br/>20µs/包 + 恢复 10µs/包"]
+    CFG --> MEM["内存模型<br/>平均包 16KB × NACK_WINDOW 512<br/>+ 每流 50KB 固定开销"]
+    CFG --> BW["带宽模型<br/>总吞吐 = 流数 × 码率 × 订阅数"]
+    CPU --> D1{"cpu > 0.8 ?"}
+    D1 -->|"是"| BC["CPU bottleneck"]
+    D1 -->|"否"| D2{"memory > 4096MB ?"}
+    D2 -->|"是"| BM["Memory bottleneck"]
+    D2 -->|"否"| D3{"throughput > 1Gbps ?"}
+    D3 -->|"是"| BB["Bandwidth bottleneck"]
+    D3 -->|"否"| BN["无瓶颈"]
+    BC --> LAT["平均延迟模型<br/>forward 0.5ms + nack 5ms<br/>+ fec 0.1ms + network 100ms"]
+    BM --> LAT
+    BB --> LAT
+    BN --> LAT
+    LAT --> MEET{"streams >= 200<br/>且 avg_latency <= 200ms ?"}
+    MEET -->|"是"| OK["meets_target = true"]
+    MEET -->|"否"| NG["未达标"]
+    style BC fill:#2a1519,stroke:#f87171,color:#e2e8f0
+    style BN fill:#0f2027,stroke:#34d399,color:#e2e8f0
+</div></div>
+<p><strong>ICE 服务器选择与 NAT 推演</strong>（<code>ice::select_ice_servers</code> + <code>ice::simulate_nat</code>）：三态 NAT 各有一条最优路径，且私有化部署强制走 CIDR 白名单校验——公网 STUN/TURN 直接报错。</p>
+<div class="diag"><div class="mermaid">
+flowchart TB
+    ICE["IceConfig + NatType"] --> VLD{"validate(&CIDR allowlist)<br/>逐 server 解析 host"}
+    VLD -->|"host 不在白名单"| ERR["报错：私有化部署<br/>禁止公网 STUN/TURN"]
+    VLD -->|"地址非法"| ERR
+    VLD -->|"通过"| SEL{"select_ice_servers(cfg)<br/>按 NatType 决策"}
+    SEL -->|"None（无 NAT）"| EMPTY["返回空 vec<br/>host candidate 直连省带宽"]
+    SEL -->|"Cone（锥形）"| STUN["返回全部 servers<br/>STUN 打洞 · TURN 备用"]
+    SEL -->|"Symmetric（对称）"| TURN["返回全部 servers<br/>STUN 打洞失败 → TURN 中继兜底"]
+    EMPTY --> SIM["simulate_nat() 结论"]
+    STUN --> SIM
+    TURN --> SIM
+    SIM --> R1["None：直连成功不用 TURN"]
+    SIM --> R2["Cone：STUN 成功 TURN 未用"]
+    SIM --> R3["Symmetric：TURN 中继必需"]
+    style EMPTY fill:#0f2027,stroke:#34d399,color:#e2e8f0
+    style ERR fill:#2a1519,stroke:#f87171,color:#e2e8f0
+    style R3 fill:#2a1519,stroke:#fbbf24,color:#e2e8f0
+</div></div>
 <h2 id="4-5-qm-cluster-分布式集群-nats">4.5 <code>qm-cluster</code> — 分布式集群（NATS）</h2>
 <blockquote>
 <p>基于 <strong>core NATS</strong>（不启用 JetStream），subject 规划 <code>qm.&lt;cluster_id&gt;.&lt;type&gt;.*</code>。</p>
@@ -1174,12 +1770,12 @@ sequenceDiagram
 </tr>
 <tr>
 <td>拥塞控制 GCC</td>
-<td><code>qm-sfu::bwe</code></td>
+<td><code>qm-sfu::bwe::BandwidthEstimator</code>（<code>on_feedback</code> 三段式 AIMD）</td>
 <td>手写</td>
 </tr>
 <tr>
 <td>Simulcast 选层</td>
-<td><code>qm-sfu::simulcast::select_layer</code></td>
+<td><code>qm-sfu::simulcast::SimulcastLayer::for_bandwidth</code> + <code>SimulcastRouter</code></td>
 <td>手写</td>
 </tr>
 <tr>
@@ -1358,6 +1954,22 @@ sequenceDiagram
 </tr>
 </tbody>
 </table>
+<p>下面用一张图把「密钥永不越界」与「网络永不越界」两条主线可视化：E2EE 密文透传保证媒体内容对服务端不透明；ICE CIDR 白名单保证任何 STUN/TURN 服务器都在私有化网段内。</p>
+<div class="diag"><div class="mermaid">
+flowchart TB
+    subgraph MEDIA["媒体面（E2EE 密文透传）"]
+        SEND["发送端加密<br/>key 留在客户端"] -->|"不透明密文帧"| SFU["SFU 只校验帧尾<br/>inspect_e2ee_frame"]
+        SFU -->|"不解密·不触碰密文"| RECV["接收端解密<br/>同 key 解密"]
+        RATCH["成员离房 ratchet()"] -->|"旧 key_id 立即失效"| SFU
+    end
+    subgraph NET["网络面（私有化网段白名单）"]
+        ICE["ice::validate(&CIDR)"]
+        ICE -->|"host 不在 192.168.0.0/24"| ERR["报错：禁止公网<br/>STUN/TURN"]
+        ICE -->|"通过"| SEL["select_ice_servers<br/>None→直连 / Cone→STUN / Sym→TURN"]
+    end
+    style SFU fill:#0f2027,stroke:#34d399,color:#e2e8f0
+    style ERR fill:#2a1519,stroke:#f87171,color:#e2e8f0
+</div></div>
 <hr />
 <h2 id="10-附录">10. 附录</h2>
 <h3 id="10-1-术语表">10.1 术语表</h3>

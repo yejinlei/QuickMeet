@@ -180,6 +180,8 @@
     border: 1px solid var(--border);
   }
   .adv-details summary { cursor: pointer; font-weight: 600; color: #cbd5e1; }
+  .field-hint { font-size: 11px; color: #94a3b8; line-height: 1.5; margin-top: 2px; }
+  .field-hint code { background: rgba(255,255,255,0.08); padding: 1px 4px; border-radius: 3px; font-size: 10.5px; color: #cbd5e1; }
 
   /* ==================== 2. Top Floating Header ==================== */
   #conferenceScreen {
@@ -751,6 +753,7 @@
               <input id="inpTurnUser" class="input-box" placeholder="TURN 用户名（用 TURN 时必填）">
               <input id="inpTurnCred" type="password" class="input-box" placeholder="TURN 密码 (credential)">
             </div>
+            <div class="field-hint">提示：通常留空即可 —— 后端网关 register 成功时会把 <code>config.ice</code> 配置的 STUN/TURN（含一次性 TURN 临时凭证）自动下发给浏览器并覆盖此处。仅当后端未配置 <code>[ice]</code>、或使用 WebSocket 信令模式、或临时手动测试时才需要在此填写（用 TURN 时用户名/密码必须一并填）。</div>
           </div>
           <div class="field-row">
             <span style="visibility:hidden"><input class="input-box"></span>
