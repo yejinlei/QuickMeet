@@ -111,7 +111,94 @@ docker-compose ps
 docker-compose down
 ```
 
-## 6. 排错速查
+## 6. 服务器 HTTPS 网关（Caddy）部署
+
+浏览器 `getUserMedia` 只能在 **secure context**（HTTPS 或 localhost）下使用；
+公网裸 IP 的 HTTP 页面里 `navigator.mediaDevices` 是 `undefined`。因此要给
+服务器上跑的 `qm-demo --interop`（监听 `0.0.0.0:8083`）前面加一个轻量
+HTTPS 网关。**Caddy** 是最省事的选择（单二进制、Caddyfile 一行式配置）。
+
+以下步骤在 **Ubuntu 26.04 LTS** 上实测通过；`120.48.95.95` 为公网 IP 示例。
+
+### 6.1 安装 Caddy
+
+```bash
+apt-get update -qq
+DEBIAN_FRONTEND=noninteractive apt-get install -y caddy
+caddy version   # 验证
+```
+
+（Ubuntu 仓库自带 `caddy`；也可从 GitHub release 下二进制，见 Caddy 官网。）
+
+### 6.2 生成自签证书
+
+`tls internal`（Caddy 动态颁发）在纯 IP 地址上有已知的握手时序问题
+（浏览器报 `TLSV1_ALERT_INTERNAL_ERROR`），因此**显式生成证书文件**最稳：
+
+```bash
+mkdir -p /etc/caddy/certs
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+    -days 3650 -nodes \
+    -keyout /etc/caddy/certs/qm.key \
+    -out /etc/caddy/certs/qm.crt \
+    -subj "/CN=120.48.95.95" \
+    -addext "subjectAltName=IP:120.48.95.95,IP:127.0.0.1" \
+    -addext "keyUsage=digitalSignature,keyEncipherment,keyCertSign" \
+    -addext "extendedKeyUsage=serverAuth,clientAuth"
+```
+
+> **关键：证书/私钥的权限。** Caddy 以 `caddy` 用户（uid 994）运行，
+> 私钥 `qm.key` 默认是 `root:root 600`，Caddy 读不到会启动失败：
+> `open /etc/caddy/certs/qm.key: permission denied`。修复：
+>
+> ```bash
+> chown caddy:caddy /etc/caddy/certs/qm.crt /etc/caddy/certs/qm.key
+> chmod 644 /etc/caddy/certs/qm.crt
+> chmod 640 /etc/caddy/certs/qm.key
+> ```
+
+### 6.3 写 Caddyfile
+
+```caddy
+# /etc/caddy/Caddyfile
+120.48.95.95:443 {
+    tls /etc/caddy/certs/qm.crt /etc/caddy/certs/qm.key
+    reverse_proxy 127.0.0.1:8083
+}
+
+120.48.95.95:80 {
+    reverse_proxy 127.0.0.1:8083
+}
+```
+
+`caddy fmt --overwrite /etc/caddy/Caddyfile` 格式化；`caddy validate --config
+/etc/caddy/Caddyfile` 校验（应输出 `Valid configuration`）。
+
+### 6.4 启动并验证
+
+```bash
+systemctl restart caddy
+systemctl is-active caddy          # active
+ss -tlnp | grep -E ":80 |:443 "    # 两个都在 LISTEN
+curl -sk https://127.0.0.1/        # 200 + 测试页 HTML（-k 跳过自签校验）
+curl -s http://127.0.0.1/          # 308（自动跳 HTTPS）
+echo | openssl s_client -connect 127.0.0.1:443 2>/dev/null \
+  | openssl x509 -noout -subject -dates   # subject=CN=120.48.95.95
+```
+
+### 6.5 浏览器访问
+
+打开 `https://120.48.95.95`。首次浏览器会警告"不是私密连接"（自签证书
+不在系统信任库），点 **高级 → 继续访问** 后进入测试页，`getUserMedia`
+即可正常开启摄像头。生产环境应换成受信任 CA 签发的正式证书，则无需
+手动信任。
+
+> **注意 NAT 环境**：若公网 IP 是云厂商的 NAT 映射地址（本机网卡不是
+> 该 IP），在服务器本机 `curl https://<公网IP>` 会失败（hairpin NAT
+> 不支持），**不代表外部访问不通**；从外网测或看 `nc -vz <公网IP> 443`
+> 即可。
+
+## 7. 排错速查
 
 | 现象 | 原因 / 处理 |
 | --- | --- |
