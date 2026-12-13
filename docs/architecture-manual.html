@@ -389,7 +389,16 @@ flowchart TB
 <tr><td>公网参会（NAT 后）</td><td>✅ 必需</td><td>✅ 需要</td><td>✅ <strong>必须</strong></td><td>host 候选出不去，必须 TURN 中继兜底；TCP 5349 放通</td></tr>
 </tbody>
 </table>
-<p><strong>CIDR 白名单约束现状</strong>：<code>qm-sfu::ice::IceConfig::validate(&amp;allowlist)</code> 实现了「STUN/TURN 地址必须落在 <code>[network] cidrs</code> 内网段、否则报『私有化部署禁止公网 STUN/TURN』」的<em>设计约束</em>。但注意：<strong>当前实际运行路径未接线该校验</strong>——网关 <code>ice_gateway.rs</code> 与 SFU <code>interop.rs</code> 都是直接遍历 <code>ice.stun_urls</code> / <code>ice.turn_urls</code>，<em>不经过</em> <code>IceConfig::validate()</code>。因此填公网 <code>turn:120.48.95.95:5349</code> <strong>实际可用、不会被拒绝</strong>；该校验目前仅存在于 <code>qm-sfu/src/ice.rs</code> 的测试与设计文档中，作为「公网 STUN/TURN 应在私有化部署中禁用」的待接线项。</p>
+<p><strong>CIDR 白名单校验（已接线）</strong>：<code>qm_common::IceSettings::validate(&amp;allowlist)</code>（<code>qm-common/src/config.rs</code>）在<strong>配置加载完成时</strong>逐条校验 <code>stun_urls</code> / <code>turn_urls</code>：剥离 <code>stun:</code>/<code>stuns:</code>/<code>turn:</code>/<code>turns:</code> 前缀后解析 host，IPv4/IPv6 字面量不在 <code>[network] cidrs</code> 白名单内（且非 loopback）即报『私有化部署禁止公网 STUN/TURN』；hostname 解析不出 IP 时放行（compose 私有网络语义，与 <code>cluster.server</code> 一致）。<br/>该校验由 <code>AppConfig::validate()</code> 调用（<code>self.ice.validate(&amp;cidrs)?</code>），在进程启动加载配置阶段即拦截，所以<strong>现在填公网 <code>turn:120.48.95.95:5349</code> 会启动失败</strong>，不会静默放行。内网部署 <code>iceServers</code> 全空时该校验直接跳过（Epic 约束 3/5 的默认形态）。</p>
+<p><strong>公网部署 QuickRelay/coturn 的例外开关</strong>：如果你把 TURN 服务器部署在公网 IP 上（例如本机回环之外的 <code>120.48.95.95</code>，或云主机 EIP），上面这条约束会拦住启动。此时需在 <code>[ice]</code> 段<strong>显式声明</strong> <code>allow_public = true</code>：</p>
+<pre><code class="language-toml">[ice]
+stun_urls = ["stun:120.48.95.95:3478"]
+turn_urls = ["turn:120.48.95.95:5349?transport=tcp"]
+allow_public = true    # 显式声明：接受媒体流量出域，经 TURN 中继</code></pre>
+<p>该开关是<strong>默认拒绝</strong>下的例外通道（<code>allow_public</code> 默认 <code>false</code>）：内网部署保持零配置即可，公网 TURN 部署方必须自己确认并接受「数据出域」风险。这也是你此前部署在 <code>120.48.95.95</code> 的 QuickRelay 能正常工作的必需配置 —— 不加这一行，进程加载配置时会直接报『私有化部署禁止公网 STUN/TURN』而退出。</p>
+<blockquote>
+<p>注：另有一套 <code>qm-sfu::ice::IceConfig::validate</code>（<code>qm-sfu/src/ice.rs</code>）——它是 <code>qm-sfu</code> crate 内独立的 ICE server 配置结构与 NAT 模拟工具（纯 Rust、供设计参考与单测），<em>与运行期实际使用的 <code>qm_common::IceSettings</code> 是两套结构</em>；全仓库对该套 <code>validate</code> 的调用为 0，运行路径只走上面 <code>IceSettings::validate</code> 这一条。</p>
+</blockquote>
 <h3 id="2-4-安全-srtp-srtcp-dtls">2.4 安全：SRTP / SRTCP / DTLS</h3>
 <ul>
 <li><strong>DTLS</strong>：握手协商密钥（在 ICE 之上、SRTP 之下），保证 RTP 媒体加密。</li>
