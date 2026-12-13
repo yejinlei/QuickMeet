@@ -1,0 +1,27 @@
+# ============================================================================
+# 场景一：1:1 点对点互通验证（--interop）
+# 用途：验证 webrtc-rs 与浏览器互通、ICE/DTLS 建连。
+#
+# 该场景是独立会话（不读信令/集群配置），只需媒体端口与绑定地址。
+# 本文件与 scripts/scenarios/scenario-01-p2p-interop.ps1 配套。
+#
+# 启动（脚本会以环境变量覆盖以下值，优先级最高）：
+#   powershell -ExecutionPolicy Bypass -File scripts\scenarios\scenario-01-p2p-interop.ps1
+# 或手动：
+#   cargo build -p qm-demo --features webrtc
+#   ./target/debug/qm-demo --bind 127.0.0.1 --interop --room vp8 --stream camera --duration 90
+# 浏览器打开 http://127.0.0.1:8083/（网关端口 = 媒体端口 8080 + 3）
+# ============================================================================
+
+[media]
+# 媒体服务端口（网关端口 = 本端口 + 3 = 8083）
+port = 8080
+signaling_port = 8081
+max_participants = 2        # 1:1 点对点
+idle_timeout_secs = 600
+
+[network]
+cidrs = ["192.168.0.0/24"]
+bind_host = "127.0.0.1"     # 本机联调；外网互通时改成内网地址
+
+# 其余段用默认值（无 AI / 无集群 / 无鉴权，interop 会话不校验 WSS）

@@ -1,0 +1,45 @@
+# ============================================================================
+# 场景二：多人会议（SFU 默认转发）
+# 用途：服务端 SFU 转发主路径。Simulcast 三层（360p/720p/1080p）自适应、
+#       Dynacast 无人订阅自动停推、NACK/FEC 弱网恢复、GCC 带宽估计。
+#
+# 与 scripts/scenarios/scenario-02-sfu-meeting.ps1 配套。
+# ============================================================================
+
+[media]
+port = 8080
+signaling_port = 8081
+max_participants = 64
+idle_timeout_secs = 600
+
+[network]
+cidrs = ["192.168.0.0/24"]
+bind_host = "192.168.0.10"
+
+[logging]
+level = "info,webrtc=debug,qm_media=trace"   # 组合之间只能逗号，逗号后不能有空格
+file_dir = "./data/logs"
+json = false
+
+[storage]
+data_dir = "./data/meetings"
+encrypted = false
+
+# SFU 是默认路径：不配 [ice]（内网直连，只留 host candidate），
+# 不配 [ai]，不配 [cluster]，不配 [room]（用默认）。
+#
+# 信令模式强制 WSS：必须启用 TLS（自动自签证书）。
+[auth]
+enabled = false            # 本地联调关闭 JWT；生产改 true 并设 jwt_secret
+
+[auth.tls]
+enabled = true             # 强制约束：信令通道 WSS，自动自签证书
+self_signed_cn = "QuickMeet Signaling"
+self_signed_days = 90
+min_tls_version = "1.2"
+
+[room]
+default_max_participants = 64
+default_waiting_room = false
+approval_timeout_secs = 60
+grace_secs = 300

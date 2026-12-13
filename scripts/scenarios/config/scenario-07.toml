@@ -1,0 +1,34 @@
+# ============================================================================
+# 场景七：录制 + AI 纪要
+# 用途：启用 AI 能力，启动录制任务（EgressJob{ffmpeg_args, ai_base_url}），
+#       生成纪要。
+#
+# 硬约束：ai.base_url 必须是本地/内网地址，公网会直接报错
+#   "ai_base_url must point to a local or private LAN SiliconFlow endpoint"
+#
+# 与 scripts/scenarios/scenario-07-record-ai.ps1 配套。
+# ============================================================================
+
+[media]
+port = 8080
+signaling_port = 8081
+max_participants = 64
+idle_timeout_secs = 600
+
+[network]
+cidrs = ["192.168.0.0/24"]
+bind_host = "192.168.0.10"
+
+[storage]
+data_dir = "./data/meetings"    # 会议数据本地落盘（不出域）
+encrypted = false
+
+[ai]
+enabled = true
+base_url = "http://127.0.0.1:3000/v1"   # 本地硅基流动接口，禁止公网
+timeout_ms = 30000
+
+[auth.tls]
+enabled = true
+self_signed_cn = "QuickMeet Signaling"
+self_signed_days = 90

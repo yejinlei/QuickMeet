@@ -1,0 +1,41 @@
+# ============================================================================
+# 场景六：集群横向扩展（NATS）
+# 用途：多节点共享一个 NATS 协调点，做房间状态同步、最低负载调度、
+#       健康检查心跳与故障迁移（QM-006）。
+#
+# 判死窗口 = heartbeat_secs × unhealthy_misses = 5 × 2 = 10s；
+# 故障迁移目标 10s；新节点加入 30s；request_timeout_secs 必须 < heartbeat_secs。
+#
+# 与 scripts/scenarios/scenario-06-cluster.ps1 配套。
+# 启动集群模式：./qm-demo --cluster --bind 192.168.0.10
+# ============================================================================
+
+[media]
+port = 8080
+signaling_port = 8081
+max_participants = 64
+idle_timeout_secs = 600
+
+[network]
+cidrs = ["192.168.0.0/24"]
+bind_host = "192.168.0.10"
+
+[cluster]
+# NATS 地址：本机和 NATS 同机（sidecar）用 127.0.0.1（回环例外，合法）；
+# docker-compose 里用容器名 qm-nats（走 compose 私有网络）。
+server = "127.0.0.1"
+port = 4222
+cluster_id = "quickmeet"
+node_id = "node-1"
+advertised_addr = "192.168.0.10:8080"   # 多节点必须不同
+node_role = "full"                        # full / listener
+
+heartbeat_secs = 5
+unhealthy_misses = 2
+failover_target_secs = 10
+join_target_secs = 30
+request_timeout_secs = 3                  # 必须 < heartbeat_secs
+
+max_rooms_per_node = 64
+listener_capacity = 20000
+listener_fanout = 200                     # 旁听容量 = 200 × 20000

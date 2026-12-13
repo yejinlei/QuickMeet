@@ -1,0 +1,25 @@
+# ============================================================================
+# 场景五：SIP 电话互通（预留）
+# 用途：qm-signaling::sip_bridge，信令层预留（sip-dial / sip-hangup ->
+#       SipCall 状态机：dialing/ringing/active/terminated）。
+#       当前无生产呼叫路径，仅承载 SIP 信令消息。
+#
+# 与 scripts/scenarios/scenario-05-sip-bridge.ps1 配套。
+# ============================================================================
+
+[media]
+port = 8080
+signaling_port = 8081
+max_participants = 64
+idle_timeout_secs = 600
+
+[network]
+cidrs = ["192.168.0.0/24"]
+bind_host = "192.168.0.10"
+
+[auth.tls]
+enabled = true             # WSS 强制约束
+self_signed_cn = "QuickMeet Signaling"
+self_signed_days = 90
+
+# SIP 桥接为预留入口，无 [sip] 配置段。

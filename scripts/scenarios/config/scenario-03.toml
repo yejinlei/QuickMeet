@@ -1,0 +1,24 @@
+# ============================================================================
+# 场景三：多人会议（MCU 混流，--mcu）
+# 用途：服务端把 N 路输入合成单路输出，客户端只收一条视频轨。
+#       需要 ffmpeg 在 PATH（可被 QM_FFMPEG 覆盖）。
+#
+# MCU 输入 UDP:16000 + i*2，输出单路合成 UDP:16500。
+# 布局：SideBySide（2路）/ Grid2x2（4路）/ Grid3x3（9路）/ SpeakerSpotlight。
+#
+# 与 scripts/scenarios/scenario-03-mcu-mix.ps1 配套。
+# ============================================================================
+
+[media]
+port = 8080
+signaling_port = 8081
+max_participants = 9        # Grid3x3 上限
+idle_timeout_secs = 600
+
+[network]
+cidrs = ["192.168.0.0/24"]
+bind_host = "127.0.0.1"     # MCU 是 interop 模式会话，本机联调用回环
+
+# MCU 混流只在 --interop 模式生效（main.rs feature 门控），
+# 因此这里不涉及信令/集群，也不校验 WSS。
+# 其余段用默认值。

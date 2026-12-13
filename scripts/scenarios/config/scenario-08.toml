@@ -1,0 +1,35 @@
+# ============================================================================
+# 场景八：外网穿透接入（STUN/TURN/QuickRelay）
+# 用途：跨 NAT 接入。客户端 srflx 用 STUN 发现映射，relay 用 TURN 兜底。
+#       对接 QuickRelay 时动态签发 Ephemeral TURN 凭证。
+#
+# 运行期专用 env（不进配置对象，peer_connection 直接读）：
+#   QM_PUBLIC_IP        公网 IP（1:1 EIP / 端口映射）
+#   QM_UDP_PORT_MIN/MAX 媒体 UDP 端口段
+#   QM_WEBRTC_DEBUG     调试开关
+#
+# 与 scripts/scenarios/scenario-08-nat-penetration.ps1 配套。
+# ============================================================================
+
+[media]
+port = 8080
+signaling_port = 8081
+max_participants = 64
+idle_timeout_secs = 600
+
+[network]
+cidrs = ["192.168.0.0/24"]
+bind_host = "192.168.0.10"
+
+[ice]
+# 内网 STUN/TURN（对接 QuickRelay）
+stun_urls = ["stun:192.168.0.100:3478"]
+turn_urls = ["turn:192.168.0.100:3478?transport=udp"]
+turn_username = "quickmeet"
+turn_credential = "turn-secret"
+force_relay = false      # 严格防火墙 / 全锥形 NAT 不可达时改 true
+
+[auth.tls]
+enabled = true
+self_signed_cn = "QuickMeet Signaling"
+self_signed_days = 90

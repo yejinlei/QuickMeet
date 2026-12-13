@@ -1,0 +1,32 @@
+# ============================================================================
+# 场景九：E2EE 加密会议
+# 用途：SDK 侧开关（web/sdk/quickmeet-sdk.js），qm-sfu::e2ee 密文透传，
+#       Ratchet 密钥链。服务端只透传密文，不持有密钥。
+#
+# 本场景不需要服务端加密相关配置：无 [e2ee] 段，密钥协商与加密在客户端 SDK。
+# 与 scripts/scenarios/scenario-09-e2ee.ps1 配套。
+# ============================================================================
+
+[media]
+port = 8080
+signaling_port = 8081
+max_participants = 64
+idle_timeout_secs = 600
+
+[network]
+cidrs = ["192.168.0.0/24"]
+bind_host = "192.168.0.10"
+
+[logging]
+level = "info,qm_sfu=debug"    # 观察 e2ee epoch 轮换
+file_dir = "./data/logs"
+
+[auth.tls]
+enabled = true
+self_signed_cn = "QuickMeet Signaling"
+self_signed_days = 90
+
+[room]
+default_max_participants = 64
+default_waiting_room = false
+grace_secs = 300

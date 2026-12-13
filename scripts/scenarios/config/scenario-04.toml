@@ -1,0 +1,35 @@
+# ============================================================================
+# 场景四：屏幕共享 / 白板 / 投票
+# 用途：配合 web/room/index.html 内置 UI，使用三类协作信令：
+#   - 屏幕共享: screen-share 信令 + H.264（--stream screen）
+#   - 白板: whiteboard 信令（WhiteboardOp: draw/erase/clear/undo）
+#   - 投票/举手/表情: collab 信令
+#
+# 与 scripts/scenarios/scenario-04-collab.ps1 配套。
+# ============================================================================
+
+[media]
+port = 8080
+signaling_port = 8081
+max_participants = 64
+idle_timeout_secs = 600
+
+[network]
+cidrs = ["192.168.0.0/24"]
+bind_host = "192.168.0.10"
+
+[logging]
+level = "info"
+file_dir = "./data/logs"
+json = false
+
+[auth.tls]
+enabled = true             # WSS 强制约束
+self_signed_cn = "QuickMeet Signaling"
+self_signed_days = 90
+
+[room]
+default_max_participants = 64
+default_waiting_room = false
+approval_timeout_secs = 60
+grace_secs = 300
