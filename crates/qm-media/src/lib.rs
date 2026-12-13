@@ -22,6 +22,9 @@ pub mod rtp;
 #[cfg(feature = "webrtc")]
 pub mod peer_connection;
 
+#[cfg(feature = "webrtc")]
+pub mod mcu_engine;
+
 pub mod verify;
 
 pub use codec::{Codec, CodecParams, Decoder, Encoder};

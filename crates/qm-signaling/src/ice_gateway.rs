@@ -39,6 +39,16 @@ use crate::SignalRouter;
 pub const SESSION_PREFIX: &str = "/session";
 /// 会话空闲超时（无请求即回收，防止长跑内存累积）。
 pub const SESSION_TTL: Duration = Duration::from_secs(300);
+/// 单次 HTTP body 最大字节数（防止 OOM 与慢连接）。
+/// SDP 典型 < 10KB，candidate 数组典型 < 50KB；留 256KB 余量足够。
+pub const MAX_HTTP_BODY_BYTES: usize = 256 * 1024;
+/// SDP 文本最大长度（字节）。RTP payload 7bit m-line 上限约 10KB。
+pub const MAX_SDP_BYTES: usize = 64 * 1024;
+/// 单个会话最多存储的 ICE candidate 数。防止内存被无限 candidate 列表耗尽。
+/// ICE 候选总数极少超过 50，留 128 足够。
+pub const MAX_ICE_CANDIDATES_PER_SESSION: usize = 256;
+/// 单个 session/room 名称最大长度（防止极长字符串撑爆 HashMap）。
+pub const MAX_IDENT_LEN: usize = 128;
 /// 本地静态页根目录（相对 workspace 根）。
 pub const PAGE_ROOT: &str = "web/interop/index.html";
 /// 对标 Jitsi Meet 的完整 Web 视频会议室静态页。
@@ -54,9 +64,8 @@ struct Session {
     room: String,
     /// 本方已提交的 SDP（`kind` 为 `offer` 或 `answer`）。
     ///
-    /// 只有一个桶：对端直接读它。`POST /session/{sid}/sdp` 返回对端桶的副本，
-    /// `GET /session/{sid}/sdp` 返回对端桶的副本 —— 两者语义一致，不需要再维护
-    /// 一个 `peer_sdp` 镜像。
+    /// 语义：**本会话自己提交给网关的 SDP**。浏览器 POST `/session/{sid}/sdp`
+    /// 写进这里；SFU 侧按 browser sid 直接读（`get_sdp`），不再经 counterpart。
     local_sdp: Option<(String, String)>,
     /// 本方产生的 ICE candidate（完整 init 对象：`candidate` + `sdpMid` +
     /// `sdpMLineIndex`），待对端拉取或从 `POST /ice` 的返回值里收到。
@@ -64,6 +73,14 @@ struct Session {
     /// 必须是对象而不是裸字符串：`pc.addIceCandidate()` 规范要求同时给
     /// `sdpMid` 与 `sdpMLineIndex`，只带 `candidate` 文本会被浏览器拒绝。
     local_ice: Vec<serde_json::Value>,
+    /// 对端发给本会话的 SDP（Hub 模式下 SFU 写给每个 browser 的 answer）。
+    ///
+    /// 这是「按 sid 直接寻址」的另一半：浏览器读 answer 走这个桶，SFU 写
+    /// answer 也走这个桶，两者都不经 counterpart —— 否则 N:N 下 SFU 有多个
+    /// browser，counterpart 只认第一个，永远配对不上。
+    peer_sdp: Option<(String, String)>,
+    /// 对端发给本会话的 ICE candidate（SFU 的 candidate 写给每个 browser）。
+    peer_ice: Vec<serde_json::Value>,
     /// 本方发布的键值元数据（如 SFU 侧的媒体起始墙钟时间戳）。
     ///
     /// 网关只搬 JSON，不解析语义；对端通过 `GET /session/{sid}/summary` 的
@@ -88,6 +105,8 @@ impl Session {
             room: String::new(),
             local_sdp: None,
             local_ice: Vec::new(),
+            peer_sdp: None,
+            peer_ice: Vec::new(),
             meta: serde_json::Map::new(),
             remote_addr: None,
             last_active: Instant::now(),
@@ -145,6 +164,19 @@ pub struct IceGatewayState {
     /// 可选信令路由器：有则把 `/room/*` 转发给 [`SignalRouter`]（同一套准入校验），
     /// 没有则 `/room/*` 返回 502 —— 网关本身只负责 SDP 互换。
     router: Option<Arc<SignalRouter>>,
+    /// 可选 JWT 校验器。`auth.enabled=false` 时为 `None`，全部会话路由直接放行。
+    verifier: Option<Arc<crate::auth::JwtVerifier>>,
+}
+
+impl IceGatewayState {
+    /// JWT 预校验入口。`verifier=None` 时直接放行。
+    pub fn verify_auth(&self, auth_header: &str) -> QmResult<()> {
+        if let Some(v) = &self.verifier {
+            v.verify(auth_header).map(|_| ())
+        } else {
+            Ok(())
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -256,13 +288,21 @@ impl IceGatewayState {
     }
 
     /// 按配置构造：端口 = 信令端口 + 2，与信令 8081 / 媒体 8080 错开。
+    /// 同时从 cfg.auth 初始化 JWT verifier（`auth.enabled=false` 时为 None）。
     pub fn from_config(
         cfg: &qm_common::AppConfig,
         router: Option<Arc<SignalRouter>>,
     ) -> Self {
+        let verifier = crate::auth::JwtVerifier::new(&cfg.auth);
+        let verifier = if verifier.enabled() {
+            Some(Arc::new(verifier))
+        } else {
+            None
+        };
         Self {
             bind_host: cfg.network.bind_host.clone(),
             listen_port: cfg.media.signaling_port.saturating_add(crate::ICE_GATEWAY_OFFSET),
+            verifier,
             ..Self::new(router)
         }
     }
@@ -340,12 +380,29 @@ impl IceGatewayState {
         sessions.contains_key(&id).then_some(id)
     }
 
+    /// 房间里的 SFU 会话 sid（Hub 模式：1 个 SFU + N 个浏览器）。
+    ///
+    /// 浏览器要拿「SFU 写给自己的 candidate」时，改写 mDNS/EIP 必须依据 **SFU
+    /// 自己的地址**，不能依据浏览器的地址。用这个找 SFU sid。
+    pub fn sfu_in_room(&self, room: &str) -> Option<String> {
+        let sessions = self.sessions.lock();
+        self.rooms
+            .lock()
+            .get(room)?
+            .iter()
+            .find(|s| sessions.get(*s).map(|x| x.role == "sfu").unwrap_or(false))
+            .cloned()
+    }
+
     /// 会话总数。
     pub fn live_sessions(&self) -> usize {
         self.sessions.lock().len()
     }
 
     /// 回收超过 [`SESSION_TTL`] 未活动的会话，返回回收数量。
+    ///
+    /// 同步清理三处内存：sessions（主体）、rooms（房间索引）、
+    /// remote_addrs（TCP 对端地址）—— 任何一个漏清都会变成**永久泄漏**。
     pub fn reap_expired(&self) -> usize {
         let now = Instant::now();
         let stale: Vec<String> = {
@@ -360,9 +417,11 @@ impl IceGatewayState {
         if !stale.is_empty() {
             let mut sessions = self.sessions.lock();
             let mut rooms = self.rooms.lock();
+            let mut addrs = self.remote_addrs.lock();
             for sid in &stale {
                 if sessions.remove(sid).is_some() {
                     removed += 1;
+                    addrs.remove(sid);
                     for list in rooms.values_mut() {
                         list.retain(|x| x.as_str() != sid);
                     }
@@ -381,20 +440,13 @@ impl IceGatewayState {
         self.sessions.lock().values().map(Session::summary).collect()
     }
 
-    /// 读取本会话当前持有的 SDP（`kind` + 文本）。
-    ///
-    /// SFU 侧进程与网关共享同一个 [`IceGatewayState`]，所以它直接读内存即可，
-    /// 不必给自己发 HTTP 请求（网关是单进程内存态，跨进程只有 HTTP 这一条路）。
-    pub fn get_sdp(&self, sid: &str) -> Option<(String, String)> {
-        self.sessions.lock().get(sid).and_then(|s| s.local_sdp.clone())
-    }
-
-    /// 写入本会话持有的 SDP（SFU 侧把 answer 交回网关后，浏览器靠
-    /// `GET /session/{sid}/sdp` 或 `POST /session/{sid}/sdp` 的返回值取到它）。
-    pub fn set_sdp(&self, sid: &str, kind: &str, sdp: String) -> bool {
+    /// 写入「对端发给本会话」的 SDP（SFU 把 answer 写给 browser，浏览器经
+    /// `GET /session/{sid}/sdp` 读到）。不走 counterpart —— N:N 下必须按 sid
+    /// 直接寻址。
+    pub fn set_peer_sdp(&self, sid: &str, kind: &str, sdp: String) -> bool {
         match self.sessions.lock().get_mut(sid) {
             Some(s) => {
-                s.local_sdp = Some((kind.to_string(), sdp));
+                s.peer_sdp = Some((kind.to_string(), sdp));
                 s.touch();
                 true
             }
@@ -402,10 +454,11 @@ impl IceGatewayState {
         }
     }
 
-    /// 登记本会话的新 ICE candidate（SFU 侧自己的 candidate，浏览器拉取）。
-    pub fn add_local_ice(&self, sid: &str, candidate: serde_json::Value) {
+    /// 登记「对端发给本会话」的 ICE candidate（SFU 的 candidate 写给 browser，
+    /// 浏览器经 `GET /session/{sid}/peer-ice` 读到）。
+    pub fn add_peer_ice(&self, sid: &str, candidate: serde_json::Value) {
         if let Some(s) = self.sessions.lock().get_mut(sid) {
-            s.local_ice.push(candidate);
+            s.peer_ice.push(candidate);
             s.touch();
         }
     }
@@ -540,24 +593,21 @@ impl IceGatewayState {
 
     /// 同房间对端（浏览器）持有的 SDP —— SFU 侧读内存，不用给自己发 HTTP。
     ///
-    /// 房间里只有 SFU 自己（浏览器还没接入）时返回 `None`，不把自己当成对端。
+    /// Hub 模式：SFU 按 browser sid 直接寻址。浏览器提交的 offer 存在
+    /// **浏览器自己**的 `local_sdp` 桶里，SFU 直接读该桶即可，不再经 counterpart
+    /// （N:N 下 counterpart 只认第一个，永远配对不上）。入参 `sid` 就是 browser
+    /// 的 sid。
     pub fn peer_sdp(&self, sid: &str) -> Option<(String, String)> {
-        let room = self.sessions.lock().get(sid)?.room.clone();
-        let peer = self.counterpart_by_room(&room, &sid)?;
-        self.sessions.lock().get(&peer).and_then(|s| s.local_sdp.clone())
+        self.sessions.lock().get(sid).and_then(|s| s.local_sdp.clone())
     }
 
     /// 同房间对端（浏览器）已提交的 ICE candidate（SDP 原文）。
+    ///
+    /// Hub 模式：SFU 按 browser sid 直接读浏览器**自己**的 `local_ice` 桶。
     pub fn peer_ice(&self, sid: &str) -> Vec<serde_json::Value> {
-        let Some(room) = self.sessions.lock().get(sid).map(|s| s.room.clone()) else {
-            return Vec::new();
-        };
-        let Some(peer) = self.counterpart_by_room(&room, &sid) else {
-            return Vec::new();
-        };
         self.sessions
             .lock()
-            .get(&peer)
+            .get(sid)
             .map(|s| s.local_ice.clone())
             .unwrap_or_default()
     }
@@ -607,6 +657,14 @@ impl IceGatewayState {
 
 /// 处理一次请求：`/session/*`、`GET /`（本地静态页）、`GET /healthz`、`/room/*`。
 pub fn handle(state: &IceGatewayState, method: Method, path: &str, body: &[u8]) -> Response<String> {
+    // 先做 body 大小硬上限 —— 256KB 足够装下 SDP + 大量 candidate，
+    // 超出一定是异常（恶意大 body、无 JSON 的垃圾、或误用长消息）。
+    if body.len() > MAX_HTTP_BODY_BYTES {
+        return json_err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("请求体 {} 字节超过上限 {} 字节", body.len(), MAX_HTTP_BODY_BYTES),
+        );
+    }
     if path == "/healthz" {
         return match method {
             m if m == Method::GET => {
@@ -688,6 +746,18 @@ fn register(state: &IceGatewayState, body: &[u8]) -> Response<String> {
     if m.room.trim().is_empty() {
         return json_err(StatusCode::BAD_REQUEST, "room 不能为空");
     }
+    if m.room.len() > MAX_IDENT_LEN {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            format!("room 长度 {} 超过上限 {}", m.room.len(), MAX_IDENT_LEN),
+        );
+    }
+    if m.role.len() > MAX_IDENT_LEN {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            format!("role 长度 {} 超过上限 {}", m.role.len(), MAX_IDENT_LEN),
+        );
+    }
     let sid = state.register(&m.room, &m.role);
     let peers = state.counterpart(&sid).map(|p| vec![p]).unwrap_or_default();
     debug!(sid = %sid, room = %m.room, role = %m.role, "互通会话已登记");
@@ -720,6 +790,12 @@ fn sdp_submit(state: &IceGatewayState, sid: &str, body: &[u8]) -> Response<Strin
     if sdp.trim().is_empty() {
         return json_err(StatusCode::BAD_REQUEST, "SDP 不能为空");
     }
+    if sdp.len() > MAX_SDP_BYTES {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            format!("SDP 长度 {} 字节超过上限 {} 字节", sdp.len(), MAX_SDP_BYTES),
+        );
+    }
     let kind = m
         .sdp
         .get("type")
@@ -727,12 +803,9 @@ fn sdp_submit(state: &IceGatewayState, sid: &str, body: &[u8]) -> Response<Strin
         .map(str::to_owned)
         .unwrap_or_else(|| "offer".to_string());
 
-    // 先单独查一次会话（拿 session 里的 room，再查对端），避免跨锁嵌套。
-    let room = {
-        let sessions = state.sessions.lock();
-        sessions.get(sid).map(|s| s.room.clone())
-    };
-    let peer = room.as_deref().and_then(|r| state.counterpart_by_room(r, sid));
+    // Hub 模式：SFU 写给本浏览器的 answer 存在本浏览器的 `peer_sdp` 桶里
+    // （SFU 按 browser sid 直接寻址），不是对端桶的镜像。取 `peer_sdp` 桶即可，
+    // 无需再经 counterpart —— N:N 下 counterpart 只认第一个，永远配不上。
     let peer_sdp = {
         let mut sessions = state.sessions.lock();
         let Some(s) = sessions.get_mut(sid) else {
@@ -740,7 +813,7 @@ fn sdp_submit(state: &IceGatewayState, sid: &str, body: &[u8]) -> Response<Strin
         };
         s.touch();
         s.local_sdp = Some((kind.clone(), sdp.clone()));
-        peer.and_then(|p| sessions.get(&p).and_then(|ps| ps.local_sdp.clone()))
+        s.peer_sdp.clone()
     };
 
     json_ok(
@@ -761,20 +834,16 @@ fn sdp_submit(state: &IceGatewayState, sid: &str, body: &[u8]) -> Response<Strin
 }
 
 /// 拉取对端 SDP（轮询）：对端没提交时返回 200 + ok:false，方便循环重试。
+///
+/// Hub 模式：SFU 写给本浏览器的 answer 存在本浏览器的 `peer_sdp` 桶里，
+/// 直接读该桶即可 —— 不经 counterpart（N:N 下 counterpart 只认第一个会话）。
 fn sdp_fetch(state: &IceGatewayState, sid: &str) -> Response<String> {
-    let room = {
-        let sessions = state.sessions.lock();
-        sessions.get(sid).map(|s| s.room.clone())
-    };
-    if room.is_none() {
+    if state.sessions.lock().get(sid).is_none() {
         return json_err(StatusCode::NOT_FOUND, format!("未知会话：{sid}"));
     }
-    let peer = room
-        .as_deref()
-        .and_then(|r| state.counterpart_by_room(r, sid));
     let peer_sdp = {
         let sessions = state.sessions.lock();
-        peer.and_then(|p| sessions.get(&p).and_then(|ps| ps.local_sdp.clone()))
+        sessions.get(sid).and_then(|s| s.peer_sdp.clone())
     };
     match peer_sdp {
         Some((kind, sdp)) => json_ok(
@@ -798,12 +867,6 @@ fn ice_submit(state: &IceGatewayState, sid: &str, body: &[u8]) -> Response<Strin
         Ok(v) => v,
         Err(e) => return json_err(StatusCode::BAD_REQUEST, e),
     };
-    // 先单独查一次会话（拿 session 里的 room，再查对端），避免跨锁嵌套。
-    let room = {
-        let sessions = state.sessions.lock();
-        sessions.get(sid).map(|s| s.room.clone())
-    };
-    let peer = room.as_deref().and_then(|r| state.counterpart_by_room(r, sid));
     // 改写本方（`sid` 持有者）的 mDNS 主机名。浏览器侧的候选恒是
     // `<uuid>.local`，按它自己的 TCP 对端地址还原成字面 IP；SFU 侧的候选
     // 同样在 `ice_fetch` / `peer-ice` 出网时被 `rewrite_mdns_for` 改写。
@@ -817,24 +880,41 @@ fn ice_submit(state: &IceGatewayState, sid: &str, body: &[u8]) -> Response<Strin
             return json_err(StatusCode::NOT_FOUND, format!("未知会话：{sid}"));
         };
         s.touch();
+        // 硬上限：防止恶意客户端无限灌 candidate 撑爆内存
+        if s.local_ice.len() >= MAX_ICE_CANDIDATES_PER_SESSION {
+            return json_err(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!(
+                    "会话已达到 ICE candidate 上限 {}，忽略本条",
+                    MAX_ICE_CANDIDATES_PER_SESSION
+                ),
+            );
+        }
         s.local_ice.push(candidate);
         let n = s.local_ice.len() as u32;
-        // 取对端已提交的 candidate（本方是浏览器时拿到 SFU 的；反之亦然）。
-        let peer_local: Vec<serde_json::Value> = match peer.as_deref() {
-            Some(p) => sessions.get(p).map(|ps| ps.local_ice.clone()).unwrap_or_default(),
-            None => Vec::new(),
-        };
-        (n, peer_local)
+        // Hub 模式：SFU 写给本浏览器的 candidate 存在本浏览器的 `peer_ice`
+        // 桶里（SFU 按 browser sid 直接寻址）。直接读该桶，不经 counterpart。
+        let peer_ice: Vec<serde_json::Value> = s.peer_ice.clone();
+        (n, peer_ice)
     };
     debug!(sid = %sid, total = n, peer_candidates = peer_candidates.len(), "已收到 ICE candidate");
-    // 回传的是对端的 candidate，改写要用**对端**的地址（不是本方 sid）。
-    let peer_out = match peer.as_deref() {
-        Some(p) => peer_candidates
-            .iter()
-            .map(|c| rewrite_mdns_for(state, p, c))
-            .collect::<Vec<_>>(),
-        None => Vec::new(),
+    // 回传的是 SFU 的 candidate。改写 mDNS/EIP 要依据 **SFU 自己的地址**，
+    // 不是浏览器的地址 —— 找同房间的 SFU sid（先取本浏览器的 room）。
+    let room_of = state
+        .sessions
+        .lock()
+        .get(sid)
+        .map(|s| s.room.clone())
+        .unwrap_or_default();
+    let sfu = if room_of.is_empty() {
+        sid.to_string()
+    } else {
+        state.sfu_in_room(&room_of).unwrap_or_else(|| sid.to_string())
     };
+    let peer_out = peer_candidates
+        .iter()
+        .map(|c| rewrite_mdns_for(state, &sfu, c))
+        .collect::<Vec<_>>();
     json_ok(
         serde_json::json!({
             "ok": true,
@@ -989,39 +1069,38 @@ fn ice_fetch(state: &IceGatewayState, sid: &str) -> Response<String> {
 /// SFU 产生 answer candidate 早得多，靠 POST 的返回值带不回来，必须自己轮询
 /// —— 这就是这个端点存在的理由。返回 200 + `ok:true`（列表可能为空），
 /// 对端尚未登记时 `note` 说明原因，前端可以放心轮询。
+///
+/// Hub 模式：SFU 写给本浏览器的 candidate 存在本浏览器的 `peer_ice` 桶里，
+/// 直接读该桶即可 —— 不经 counterpart（N:N 下 counterpart 只认第一个会话）。
+/// 改写 mDNS/EIP 要依据 **SFU 自己的地址**，用同房间的 SFU sid。
 fn ice_peer_fetch(state: &IceGatewayState, sid: &str) -> Response<String> {
-    let room = {
-        let sessions = state.sessions.lock();
-        sessions.get(sid).map(|s| s.room.clone())
+    let (room, n, ice) = {
+        let mut sessions = state.sessions.lock();
+        let Some(s) = sessions.get_mut(sid) else {
+            return json_err(StatusCode::NOT_FOUND, format!("未知会话：{sid}"));
+        };
+        s.touch();
+        (s.room.clone(), s.peer_ice.len() as u32, s.peer_ice.clone())
     };
-    if room.is_none() {
-        return json_err(StatusCode::NOT_FOUND, format!("未知会话：{sid}"));
-    }
-    let peer = room.as_deref().and_then(|r| state.counterpart_by_room(r, sid));
-    let (n, ice, peer_role) = {
-        let sessions = state.sessions.lock();
-        match peer.as_deref().and_then(|p| sessions.get(p)) {
-            Some(ps) => {
-                (ps.local_ice.len() as u32, ps.local_ice.clone(), Some(ps.role.clone()))
-            }
-            None => (0u32, Vec::new(), None),
-        }
+    let sfu = if room.is_empty() {
+        sid.to_string()
+    } else {
+        state.sfu_in_room(&room).unwrap_or_else(|| sid.to_string())
     };
-    let peer_ref = peer.as_deref();
     json_ok(
         serde_json::json!({
             "ok": true,
             "sid": sid,
-            "peer_sid": peer,
-            "peer_role": peer_role,
+            "peer_sid": sfu,
+            "peer_role": "sfu",
             "ice_candidates": n,
             "candidates": ice.into_iter()
-                .map(|c| rewrite_mdns_for(state, peer_ref.unwrap_or(sid), &c))
+                .map(|c| rewrite_mdns_for(state, &sfu, &c))
                 .collect::<Vec<_>>(),
-            "note": match peer_ref {
-                Some(_) if n > 0 => format!("对端已提交 {n} 条 candidate"),
-                Some(_) => "对端已登记但还没提交 candidate".to_string(),
-                None => "对端尚未登记".to_string(),
+            "note": if n > 0 {
+                format!("对端已提交 {n} 条 candidate")
+            } else {
+                "对端已登记但还没提交 candidate".to_string()
             },
         })
         .to_string(),
@@ -1211,6 +1290,40 @@ async fn handle_request(
     // 是 TCP 对端的真实地址 —— 在路由前登记，供 mDNS 候选改写使用。
     let method = req.method().clone();
     let path = req.uri().path().to_string();
+    // JWT 预校验：IceGateway 只对自己的 `/session/*` 路径校验。
+    // `/room/*` 路径会转发给 SignalRouter，它自己有一套校验器，避免双重校验。
+    let is_session_route = path.starts_with("/session/");
+    if is_session_route {
+        let auth_hdr = req
+            .headers()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        if let Err(e) = state.verify_auth(&auth_hdr) {
+            return Ok(Response::builder()
+                .status(StatusCode::UNAUTHORIZED)
+                .header("content-type", "application/json")
+                .body(hyper::Body::from(
+                    serde_json::json!({"ok":false,"error":format!("JWT 鉴权失败：{e}")}).to_string(),
+                ))
+                .map_err(|e| Error::signaling(e.to_string()))?);
+        }
+    }
+    // Content-Length 预检：避免把已知超限的 body 读进内存。
+    if let Some(len) = req.headers().get("content-length").and_then(|v| v.to_str().ok()) {
+        if let Ok(n) = len.parse::<usize>() {
+            if n > MAX_HTTP_BODY_BYTES {
+                return Ok(Response::builder()
+                    .status(StatusCode::PAYLOAD_TOO_LARGE)
+                    .header("content-type", "application/json")
+                    .body(hyper::Body::from(
+                        serde_json::json!({"ok":false,"error":"content-length too large"}).to_string(),
+                    ))
+                    .map_err(|e| Error::signaling(e.to_string()))?);
+            }
+        }
+    }
     if let Some(host_hdr) = req.headers().get("host").and_then(|v| v.to_str().ok()) {
         state.note_host_header(host_hdr);
     }
@@ -1272,7 +1385,7 @@ mod tests {
             StatusCode::NOT_FOUND
         );
 
-        // A 先发 offer：此时对端 B 还没发，返回 null（轮询模式）。
+        // A（浏览器）先发 offer：此时 SFU 还没回 answer，返回 null（轮询模式）。
         let sdp_a = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n";
         let body = serde_json::json!({"sdp": sdp_a, "type": "offer"});
         let r = post(&state, &format!("/session/{sid_a}/sdp"), body.to_string().as_bytes());
@@ -1282,30 +1395,40 @@ mod tests {
         assert_eq!(v["own_kind"], "offer");
         assert!(v["sdp"].is_null(), "对端未提交时应为 null");
 
-        // GET 轮询同样能拿到（这里 A 查自己的对端 B，还没有）。
+        // GET 轮询同样拿不到（SFU 还没写 answer）。
         assert_eq!(j(&get(&state, &format!("/session/{sid_a}/sdp")).into_body())["ok"], false);
 
-        // B 回 answer：A 立刻能通过轮询拿到。
-        let ans = serde_json::json!({"sdp": "v=0\r\no=- answer"});
-        post(&state, &format!("/session/{sid_b}/sdp"), ans.to_string().as_bytes());
+        // SFU 侧：同进程直接读 A 的 offer（按 sid 直接寻址，不经 counterpart）。
+        let (_, offer_text) = state.peer_sdp(&sid_a).expect("应能读到浏览器的 offer");
+        assert!(offer_text.contains("UDP/TLS/RTP/SAVPF"));
+
+        // SFU 回 answer：写给**这个 browser** 的 `peer_sdp` 桶，A 立刻能通过轮询拿到。
+        state.set_peer_sdp(&sid_a, "answer", "v=0\r\no=- answer".to_string());
         let v = j(&get(&state, &format!("/session/{sid_a}/sdp")).into_body());
         assert_eq!(v["ok"], true);
-        assert_eq!(v["kind"], "offer");
+        assert_eq!(v["kind"], "answer");
         assert!(v["sdp"].as_str().unwrap().contains("answer"));
 
-        // candidate 互发：A 收到 B 的第一条。
-        let c1 = serde_json::json!({"candidate": "candidate:1 1 udp 2130706431 127.0.0.1 1 typ host"});
-        post(&state, &format!("/session/{sid_b}/ice"), c1.to_string().as_bytes());
+        // SFU 写给 A 的 candidate 直接进 A 的 `peer_ice` 桶；A POST 自己的
+        // candidate 时，网关把该桶原样回传。
+        state.add_peer_ice(
+            &sid_a,
+            serde_json::json!({"candidate": "candidate:1 1 udp 2130706431 127.0.0.1 1 typ host"}),
+        );
         let c2 = serde_json::json!({"candidate": "candidate:2 1 udp 2130706431 127.0.0.1 2 typ host"});
         let r = post(&state, &format!("/session/{sid_a}/ice"), c2.to_string().as_bytes());
         let v = j(&r.into_body());
-        assert_eq!(v["ice_candidates"], 1);
+        assert_eq!(v["ice_candidates"], 1, "本方桶里只有自己的 1 条");
         assert_eq!(v["candidates"].as_array().unwrap().len(), 1, "应回传对端 candidate");
+
+        // A 轮询 peer-ice 也能拿到 SFU 写给它的 candidate。
+        let v = j(&get(&state, &format!("/session/{sid_a}/peer-ice")).into_body());
+        assert_eq!(v["peer_role"], "sfu");
+        assert_eq!(v["ice_candidates"], 1);
 
         // 汇总视图。
         let s = j(&get(&state, &format!("/session/{sid_a}/summary")).into_body());
         assert_eq!(s["session"]["ice_candidates"], 1);
-        assert_eq!(s["peer"]["ice_candidates"], 1);
         assert_eq!(s["session"]["sdp_bytes"], sdp_a.len());
 
         // 边界：空 candidate / 空 room 都拒绝。
@@ -1405,14 +1528,17 @@ mod tests {
     }
 
     #[test]
-    fn peer_ice_returns_the_counterpart_bucket_not_the_callers() {
-        // `GET /session/{sid}/ice` 返回本方自己的桶；`GET /session/{sid}/peer-ice`
-        // 返回对端桶。两个端点必须分开——浏览器是 offerer，SFU 的 candidate
-        // 比它的 `onicecandidate` 来得晚，只能靠这个轮询端点拿回来。
+    fn peer_ice_returns_the_peer_bucket_not_the_callers() {
+        // `GET /session/{sid}/ice` 返回本方自己的桶（浏览器提交的候选）；
+        // `GET /session/{sid}/peer-ice` 返回 SFU 写给本浏览器的 `peer_ice` 桶。
+        // Hub 模式：SFU 按 browser sid 直接寻址，不再经 counterpart —— 两个
+        // 端点必须分开：浏览器是 offerer，SFU 的 candidate 比它的
+        // `onicecandidate` 来得晚，只能靠这个轮询端点拿回来。
         let state = state();
         let br = register(&state, "room-p", "browser");
         let sf = register(&state, "room-p", "sfu");
 
+        // 浏览器提交自己的 candidate → 写进 `local_ice` 桶。
         let post_ice = |sid: &str, cand: &str| -> serde_json::Value {
             let body = format!(
                 r#"{{"candidate":{{"candidate":"{cand}","sdpMid":"0","sdpMLineIndex":0}}}}"#
@@ -1422,29 +1548,40 @@ mod tests {
             j(&r.into_body())
         };
         post_ice(&br, "candidate:1 1 udp 2113937151 192.168.0.7 59001 typ host");
-        post_ice(&sf, "candidate:2 1 udp 2130706431 192.168.0.7 60001 typ host");
 
-        // SFU 视角：自己的桶里是 60001，对端桶里是 59001。
-        let own = j(&get(&state, &format!("/session/{sf}/ice")).into_body());
+        // SFU 写给这个浏览器的 candidate → 直接写进 browser 的 `peer_ice` 桶
+        // （按 sid 直接寻址，不经 counterpart）。
+        state.add_peer_ice(
+            &br,
+            serde_json::json!({
+                "candidate": "candidate:2 1 udp 2130706431 192.168.0.7 60001 typ host",
+                "sdpMid": "0",
+                "sdpMLineIndex": 0,
+            }),
+        );
+
+        // 浏览器视角：自己的桶里是 59001（GET /ice），对端桶里是 60001（peer-ice）。
+        let own = j(&get(&state, &format!("/session/{br}/ice")).into_body());
         assert_eq!(
             own["candidates"][0]["candidate"].as_str().unwrap(),
-            "candidate:2 1 udp 2130706431 192.168.0.7 60001 typ host"
+            "candidate:1 1 udp 2113937151 192.168.0.7 59001 typ host"
         );
-        let peer = j(&get(&state, &format!("/session/{sf}/peer-ice")).into_body());
-        assert_eq!(peer["peer_sid"].as_str().unwrap(), br.as_str());
-        assert_eq!(peer["peer_role"].as_str().unwrap(), "browser");
+        let peer = j(&get(&state, &format!("/session/{br}/peer-ice")).into_body());
+        assert_eq!(peer["peer_sid"].as_str().unwrap(), sf.as_str());
+        assert_eq!(peer["peer_role"].as_str().unwrap(), "sfu");
         assert_eq!(peer["ice_candidates"].as_u64().unwrap(), 1);
         assert_eq!(
             peer["candidates"][0]["candidate"].as_str().unwrap(),
-            "candidate:1 1 udp 2113937151 192.168.0.7 59001 typ host"
-        );
-
-        // 浏览器视角对称。
-        let bpeer = j(&get(&state, &format!("/session/{br}/peer-ice")).into_body());
-        assert_eq!(
-            bpeer["candidates"][0]["candidate"].as_str().unwrap(),
             "candidate:2 1 udp 2130706431 192.168.0.7 60001 typ host"
         );
+
+        // SFU 侧内存读（同进程，不经 HTTP）：直接读浏览器自己的 `local_ice`。
+        let sfu_view = state.peer_ice(&br);
+        assert_eq!(sfu_view.len(), 1);
+        assert!(sfu_view[0]["candidate"]
+            .as_str()
+            .unwrap()
+            .contains("59001"));
 
         // 对方还没提交 candidate 时是 200 + 空列表（前端轮询友好），不报 404。
         let lonely = IceGatewayState::new(None);
@@ -1455,7 +1592,6 @@ mod tests {
         assert_eq!(v["ok"].as_bool().unwrap(), true);
         assert_eq!(v["ice_candidates"].as_u64().unwrap(), 0);
         assert_eq!(v["candidates"].as_array().unwrap().len(), 0);
-        assert!(v["note"].as_str().unwrap().contains("尚未登记"));
 
         // 未知会话 404，不伪装成空列表。
         assert_eq!(
@@ -1519,8 +1655,9 @@ mod tests {
         state.set_remote_addr(&sf, "0.0.0.0:0".parse().unwrap());
         state.note_host_header("120.48.95.95:8083");
 
-        state.add_local_ice(
-            &sf,
+        // Hub 模式：SFU 写给这个 browser 的 candidate 存 browser 的 `peer_ice` 桶。
+        state.add_peer_ice(
+            &br,
             serde_json::json!({
                 "candidate": "candidate:1 1 udp 2130706431 172.16.0.15 51234 typ host",
                 "sdpMid": "0",

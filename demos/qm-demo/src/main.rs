@@ -18,6 +18,8 @@ use anyhow::Context;
 
 #[cfg(feature = "webrtc")]
 mod interop;
+#[cfg(feature = "webrtc")]
+mod hub;
 
 use clap::Parser;
 use qm_common::{config, logging};
@@ -78,6 +80,11 @@ struct Args {
     #[cfg(feature = "webrtc")]
     #[arg(long, default_value_t = 300)]
     duration: u64,
+
+    /// `--interop` 启用 MCU（ffmpeg 混流）：视频经 ffmpeg 合成单路后再分发给订阅者
+    #[cfg(feature = "webrtc")]
+    #[arg(long)]
+    mcu: bool,
 }
 
 /// 主流程。
@@ -103,20 +110,41 @@ fn run() -> anyhow::Result<()> {
     // 必须在 `cfg` 被下面的 `--signal` 分支 move 之前读。
     #[cfg(feature = "webrtc")]
     if args.interop {
-        return run_interop_mode(&args, cfg.media.port);
+        return run_interop_mode(&args, cfg.media.port, cfg.network.bind_host);
     }
 
     print_codec_report(args.frames)?;
     save_json_report(&cfg, args.frames, args.json_report)?;
 
     // `--signal` 会把 `cfg` move 进 runtime，所以提前克隆一份句柄。
+    #[allow(unused_mut)]
+    let mut signal_cfg = Arc::new(cfg);
+    #[cfg(feature = "webrtc")]
+    let gw_state = {
+        use qm_signaling::ice_gateway::{IceGatewayState, start_gateway};
+        tracing::info!("同时启动 ICE 网关（端口 = 信令 + 2）");
+        let router = Arc::new(qm_signaling::SignalRouter::new(signal_cfg.clone()));
+        let state = Arc::new(IceGatewayState::from_config(&signal_cfg, Some(router)));
+        Some((state, start_gateway))
+    };
+
     if args.signal {
         tracing::info!("启动信令服务（Ctrl+C 退出）");
-        let signal_cfg = Arc::new(cfg);
+        #[cfg(feature = "webrtc")]
+        let gw_task = gw_state;
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()?
             .block_on(async move {
+                // ICE 网关（webrtc feature 才有）
+                #[cfg(feature = "webrtc")]
+                if let Some((state, start)) = gw_task {
+                    tokio::spawn(async move {
+                        if let Err(e) = start(state).await {
+                            tracing::error!(err = %e, "ICE 网关退出");
+                        }
+                    });
+                }
                 tokio::select! {
                     r = qm_signaling::start(signal_cfg) => r?,
                     _ = tokio::signal::ctrl_c() => { tracing::info!("收到 Ctrl+C，demo 退出"); }
@@ -139,12 +167,13 @@ fn run() -> anyhow::Result<()> {
 /// 网关端口固定 8080 + 3（媒体端口 8080 的下一个空闲位），与
 /// `run_probe.sh` / 报告里的可复现命令保持一致。
 #[cfg(feature = "webrtc")]
-fn run_interop_mode(args: &Args, media_port: u16) -> anyhow::Result<()> {
+fn run_interop_mode(args: &Args, media_port: u16, cfg_bind_host: String) -> anyhow::Result<()> {
     let streams = interop::build_streams(&args.stream, args.h264);
+    // 优先级：命令行 --bind > config.network.bind_host > 默认 127.0.0.1
     let bind = args
         .bind
         .clone()
-        .unwrap_or_else(|| "127.0.0.1".to_string());
+        .unwrap_or(cfg_bind_host);
     let media_port = media_port;
     let gateway_port = media_port.checked_add(3).unwrap_or(8083);
     let deadline = std::time::Duration::from_secs(args.duration);
@@ -153,7 +182,7 @@ fn run_interop_mode(args: &Args, media_port: u16) -> anyhow::Result<()> {
         .enable_all()
         .build()?
         .block_on(async move {
-            interop::run_interop_session(args.room.clone(), streams, deadline, gateway_port, bind).await
+            interop::run_interop_session(args.room.clone(), streams, deadline, gateway_port, bind, args.mcu).await
         })
 }
 

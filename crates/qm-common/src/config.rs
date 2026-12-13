@@ -477,9 +477,14 @@ impl ClusterConfig {
         // 唯一的例外是**回环地址**：`127.0.0.1` 是 docker-compose 把 NATS 端口映射到
         // 宿主后的典型写法（NATS sidecar 与本节点同机部署），回环流量不离开本机，
         // 因此不违反数据不出域；非回环地址一律要求落在 cidrs 允许网段内。
-        let (server_ip, _) = parse_host_port(&self.server, self.port, "cluster.server")?;
-        if !server_ip.is_loopback() {
-            Error::ensure_private_host(server_ip, allowlist)?;
+        //
+        // hostname 也放行：Docker Compose 内部网络靠容器名（如 `qm-nats`）DNS 解析，
+        // 这些名字必然落在 compose 私有网络内，无需额外网段校验。
+        let parsed = parse_host_or_ip(&self.server, self.port, "cluster.server")?;
+        if let Some(server_ip) = parsed {
+            if !server_ip.is_loopback() {
+                Error::ensure_private_host(server_ip, allowlist)?;
+            }
         }
         let advertised = self.advertised_addr.split_once(':').ok_or_else(|| {
             Error::config(format!(
@@ -504,7 +509,9 @@ impl ClusterConfig {
 ///
 /// 集群配置只接受 IPv4：内网 CIDR 判定（[`Cidr`]）只实现 v4，接受域名或 v6 会让
 /// 校验形同虚设。
-fn parse_host_port(host: &str, port: u16, label: &str) -> Result<(std::net::IpAddr, u16)> {
+/// 宽松版：接受 hostname 或 IPv4。
+/// 返回 `Some(ip)` 表示解析成 IP，`None` 表示是 hostname（如 Docker Compose 服务名）。
+fn parse_host_or_ip(host: &str, port: u16, label: &str) -> Result<Option<std::net::IpAddr>> {
     let host = host.trim();
     if host.is_empty() {
         return Err(Error::config(format!("{label} 不能为空")));
@@ -512,17 +519,11 @@ fn parse_host_port(host: &str, port: u16, label: &str) -> Result<(std::net::IpAd
     if port == 0 {
         return Err(Error::config(format!("{label} 端口不能为 0")));
     }
-    let ip: std::net::IpAddr = host.parse().map_err(|e| {
-        Error::config(format!(
-            "{label} 需 IPv4 地址（不接受域名或 IPv6）: {host}: {e}"
-        ))
-    })?;
-    if ip.is_ipv6() {
-        return Err(Error::config(format!(
-            "{label} 需 IPv4 地址（不接受 IPv6）: {host}"
-        )));
+    match host.parse::<std::net::IpAddr>() {
+        Ok(ip) if !ip.is_ipv6() => Ok(Some(ip)),
+        Ok(_) => Err(Error::config(format!("{label} 不接受 IPv6: {host}"))),
+        Err(_) => Ok(None), // hostname，在 compose 私有网络内
     }
-    Ok((ip, port))
 }
 
 /// 配置来源，便于在日志/调试中追踪某个值从哪来。

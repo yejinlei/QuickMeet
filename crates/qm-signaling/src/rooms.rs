@@ -992,14 +992,18 @@ impl RoomManager {
         validate_name(&name)?;
 
         let max_events = self.max_events();
-        // 阶段 1：只读判定（不改动状态）
-        let plan = {
-            let s = self.st.lock();
-            let r = s
+
+        // 阶段 1 + 阶段 2 合并为**单一临界区**：先判定再写入必须在同一把锁内，
+        // 否则另一个并发 join 或 tick 可能在两次加锁之间让房间满员、销毁或重建。
+        // 原实现先锁 plan → 放锁 → 再锁 write，存在明确的 TOCTOU。
+        let (self_state, note) = {
+            let mut g = self.st.lock();
+            let mut st = St::new(&mut *g);
+            let r = st
                 .rooms
-                .get(room)
+                .get_mut(room)
                 .ok_or_else(|| RoomError::NotFound(room.to_string()))?;
-            match r.find(&peer_id).map(|p| p.state) {
+            let plan = match r.find(&peer_id).map(|p| p.state) {
                 Some(PeerState::Admitted) => return Err(RoomError::Duplicate(peer_id)),
                 Some(PeerState::Waiting) if r.is_full() => Plan::StayWaiting(JoinReason::Full),
                 Some(PeerState::Waiting) if r.password.as_deref() != password.as_deref() => {
@@ -1007,16 +1011,7 @@ impl RoomManager {
                 }
                 Some(PeerState::Waiting) => Plan::Promote,
                 None => decide_join(r, password.as_deref()),
-            }
-        };
-
-        // 阶段 2：写入
-        let (self_state, note) = {
-            let mut g = self.st.lock();
-            let mut st = St::new(&mut *g);
-            if !st.rooms.contains_key(room) {
-                return Err(RoomError::NotFound(room.to_string()));
-            }
+            };
             let now = st.now();
             match plan {
                 Plan::Admit => {
@@ -1069,16 +1064,14 @@ impl RoomManager {
                     format!("仍在等候室（{why}），等待主持人审核"),
                 ),
                 Plan::NewWaiting(why) => {
-                    {
-                        let r = st.rooms.get_mut(room).expect("上面已确认房间存在");
-                        r.peers.push(Peer::new(
-                            peer_id.clone(),
-                            address,
-                            name,
-                            Role::Participant,
-                            PeerState::Waiting,
-                        ));
-                    }
+                    let r = st.rooms.get_mut(room).expect("上面已确认房间存在");
+                    r.peers.push(Peer::new(
+                        peer_id.clone(),
+                        address,
+                        name,
+                        Role::Participant,
+                        PeerState::Waiting,
+                    ));
                     st.emit(
                         Some(room),
                         EventKind::Waiting,

@@ -21,15 +21,16 @@ use qm_common::error::{Error, Result};
 use webrtc::api::media_engine::{MIME_TYPE_OPUS, MIME_TYPE_VP8};
 use webrtc::data_channel::RTCDataChannel;
 use webrtc::ice_transport::ice_candidate::RTCIceCandidateInit;
-use webrtc::media::Sample;
+use webrtc::ice_transport::ice_server::RTCIceServer;
 use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
 use webrtc::peer_connection::RTCPeerConnection;
-use webrtc::track::track_local::track_local_static_sample::TrackLocalStaticSample;
-use webrtc::track::track_local::TrackLocal;
+use webrtc::rtp::packet::Packet;
+use webrtc::track::track_local::track_local_static_rtp::TrackLocalStaticRTP;
+use webrtc::track::track_local::{TrackLocal, TrackLocalWriter};
 
 use super::{
     attach_handlers, default_api, webrtc_version, CandidateBox, PeerConnectionReport,
-    StreamConfig,
+    StreamConfig, TrackPayloadCb,
 };
 
 /// 一个 SFU 侧会话端点：与一个浏览器 tab 一一对应。
@@ -39,8 +40,10 @@ pub struct BrowserNode {
     pub sid: String,
     /// SFU 侧 PeerConnection。
     pub pc: Arc<RTCPeerConnection>,
-    /// SFU 侧发送轨道（合成帧，用于验证浏览器收到的确实是本端编解码输出）。
-    pub writers: Vec<Arc<TrackLocalStaticSample>>,
+    /// SFU 侧发送轨道（RTP 原样透传，Hub 转发层把其他节点的完整 RTP 包
+    /// `write_rtp` 进来；浏览器收到的就是对端发来的原始 RTP，含 header 的
+    /// `timestamp`/`sequence_number`/`marker`，解码器才能重组出完整帧）。
+    pub writers: Vec<Arc<TrackLocalStaticRTP>>,
     /// 收到的远端媒体轨道数。
     pub tracks: Arc<AtomicU32>,
     /// 收到的远端 RTP 包数（媒体往返的计量点）。
@@ -61,7 +64,19 @@ pub struct BrowserNode {
 
 impl BrowserNode {
     /// 用一组流配置建出 SFU 端点并挂好回调（不发起任何网络动作）。
-    pub async fn new(sid: String, streams: &[StreamConfig]) -> Result<Self> {
+    ///
+    /// `ice_servers`：STUN/TURN 服务器列表。传空切片时 PeerConnection 只用 host
+    /// candidate（无 STUN/TURN）；传 QuickRelay 的 STUN URL 后，SFU 也能拿到
+    /// srflx candidate（云服务器 NAT 后必须走反射候选）。
+    ///
+    /// `payload_cb`：可选的远端 track payload 回调。Hub 转发层会传它；1:1 互通不传
+    /// （默认 None，此时 `attach_handlers` 里 on_track 只计数不吐 payload）。
+    pub async fn new(
+        sid: String,
+        streams: &[StreamConfig],
+        ice_servers: Vec<RTCIceServer>,
+        payload_cb: Option<TrackPayloadCb>,
+    ) -> Result<Self> {
         // ICE mDNS 模式保留 webrtc-rs 默认（`QueryOnly`），但要注意：**不要
         // 指望它把浏览器的 `.local` 候选解析成真实 IP** —— 那一条路径在
         // webrtc-ice 0.17.2 上是断的。
@@ -79,7 +94,7 @@ impl BrowserNode {
         // `_mdns_diag.md`。
         let api = default_api();
         let pc = Arc::new(
-            api.new_peer_connection(super::rtc_configuration())
+            api.new_peer_connection(super::rtc_configuration_with_ice(ice_servers, false))
                 .await
                 .map_err(|e| Error::WebRtc(format!("SFU 侧 PeerConnection 创建失败：{e}")))?,
         );
@@ -87,7 +102,7 @@ impl BrowserNode {
         let mut writers = Vec::new();
         for sc in streams {
             let (id, stream_id) = sc.track_identifiers();
-            let track = Arc::new(TrackLocalStaticSample::new(
+            let track = Arc::new(TrackLocalStaticRTP::new(
                 sc.capability.clone(),
                 id,
                 stream_id,
@@ -121,6 +136,7 @@ impl BrowserNode {
             node.ice_candidates.clone(),
             node.data_channel.clone(),
             node.data_messages.clone(),
+            payload_cb,
         );
         Ok(node)
     }
@@ -206,16 +222,9 @@ impl BrowserNode {
         let mut sent = 0u32;
         for w in &self.writers {
             for _ in 0..frames {
-                let sample = Sample {
-                    data: bytes::Bytes::from(stream.frame_bytes.clone()),
-                    timestamp: std::time::SystemTime::now(),
-                    duration: stream.duration.max(Duration::from_millis(1)),
-                    packet_timestamp: 0,
-                    prev_dropped_packets: 0,
-                    prev_padding_packets: 0,
-                };
-                w.write_sample(&sample).await
-                    .map_err(|e| Error::WebRtc(format!("write_sample 失败：{e}")))?;
+                w.write_rtp(&make_sample_packet(stream)?)
+                    .await
+                    .map_err(|e| Error::WebRtc(format!("write_rtp 失败：{e}")))?;
                 sent += 1;
             }
         }
@@ -242,16 +251,9 @@ impl BrowserNode {
         };
         let mut sent = 0u32;
         for _ in 0..frames {
-            let sample = Sample {
-                data: bytes::Bytes::from(stream.frame_bytes.clone()),
-                timestamp: std::time::SystemTime::now(),
-                duration: stream.duration.max(Duration::from_millis(1)),
-                packet_timestamp: 0,
-                prev_dropped_packets: 0,
-                prev_padding_packets: 0,
-            };
-            w.write_sample(&sample).await
-                .map_err(|e| Error::WebRtc(format!("write_sample 失败：{e}")))?;
+            w.write_rtp(&make_sample_packet(stream)?)
+                .await
+                .map_err(|e| Error::WebRtc(format!("write_rtp 失败：{e}")))?;
             sent += 1;
         }
         self.frames_sent.fetch_add(sent, Ordering::Relaxed);
@@ -266,7 +268,7 @@ impl BrowserNode {
     pub async fn push_bytes_to_writer(
         &self,
         writer_index: usize,
-        stream: &StreamConfig,
+        _stream: &StreamConfig,
         data: Vec<u8>,
     ) -> Result<u32> {
         let Some(w) = self.writers.get(writer_index) else {
@@ -275,17 +277,13 @@ impl BrowserNode {
                 self.writers.len()
             )));
         };
-        let sample = Sample {
-            data: data.into(),
-            timestamp: std::time::SystemTime::now(),
-            duration: stream.duration.max(Duration::from_millis(1)),
-            packet_timestamp: 0,
-            prev_dropped_packets: 0,
-            prev_padding_packets: 0,
+        let pkt = Packet {
+            payload: data.into(),
+            ..Default::default()
         };
-        w.write_sample(&sample)
+        w.write_rtp(&pkt)
             .await
-            .map_err(|e| Error::WebRtc(format!("write_sample 失败：{e}")))?;
+            .map_err(|e| Error::WebRtc(format!("write_rtp 失败：{e}")))?;
         self.frames_sent.fetch_add(1, Ordering::Relaxed);
         Ok(1)
     }
@@ -313,6 +311,32 @@ impl BrowserNode {
     pub async fn close(&self) {
         let _ = self.pc.close().await;
     }
+}
+
+/// 把一份**合成帧字节**包成 RTP 包（`push_frames` / `push_frame_to_writer` 用）。
+///
+/// RTP 头里的 `timestamp` 按 `stream.duration` 递增推，让浏览器解码器拿到
+/// 单调递增的时间轴——否则所有帧 timestamp 相同，解码器会把它们当成
+/// 同一帧的重复包直接丢弃（`framesDecoded` 永远 0）。`sequence_number`
+/// 用一个进程级计数器递增，保证多轨道之间也不冲突。
+static SAMPLE_SEQ: AtomicU32 = AtomicU32::new(1);
+
+fn make_sample_packet(stream: &StreamConfig) -> Result<Packet> {
+    let clock = stream.capability.clock_rate.max(1);
+    // 帧时长对应的采样点增量（如 90000Hz / 33ms ≈ 2700）。
+    let dur = stream.duration.max(Duration::from_millis(1)).as_micros();
+    let ts_step = ((dur as u64 * clock as u64) / 1_000_000).clamp(1, u32::MAX as u64) as u32;
+    // 用 seq 反推 timestamp，保证单调递增且与帧间隔成比例。
+    let seq = SAMPLE_SEQ.fetch_add(1, Ordering::Relaxed) as u16;
+    let ts = SAMPLE_SEQ.load(Ordering::Relaxed).saturating_mul(ts_step);
+    Ok(Packet {
+        header: webrtc::rtp::header::Header {
+            sequence_number: seq,
+            timestamp: ts,
+            ..Default::default()
+        },
+        payload: stream.frame_bytes.clone().into(),
+    })
 }
 
 /// 把网关收到的 SDP 文本包成 webrtc-rs 描述。

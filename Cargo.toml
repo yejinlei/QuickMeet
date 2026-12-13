@@ -72,6 +72,8 @@ chrono = { version = "0.4.38", features = ["serde"] }
 once_cell = "1.19.0"
 parking_lot = "0.12.3"
 regex = "1.10.5"
+# 跨线程 channel（Hub payload 分发 + MCU 合成输出）。
+flume = "0.11"
 
 # --- 分布式集群（QM-006）---
 # core NATS 客户端：房间状态同步、节点心跳、会议调度、故障迁移。

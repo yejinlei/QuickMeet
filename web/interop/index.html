@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>QuickMeet — 浏览器 ↔ SFU 互通验证</title>
+<title>QuickMeet · 1:1 视频会议测试</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   :root { color-scheme: dark; }
@@ -10,6 +10,7 @@
   body { margin: 0; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; background: #0d1117; color: #e6edf3; }
   header { padding: 14px 20px; background: #161b22; border-bottom: 1px solid #30363d; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
   h1 { font-size: 16px; margin: 0; }
+  h1 .badge { background: #238636; color: #fff; border-radius: 10px; font-size: 10px; padding: 1px 7px; margin-left: 6px; vertical-align: middle; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   input, select { background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 6px 8px; }
   button { background: #238636; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; cursor: pointer; font-size: 13px; }
@@ -26,30 +27,45 @@
           border-radius: 8px; padding: 8px; height: 220px; overflow: auto; white-space: pre-wrap; }
   .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; background: #21262d; border: 1px solid #30363d; font-size: 11px; }
   .banner { padding: 8px 20px; background: #1c2128; border-bottom: 1px solid #30363d; font-size: 12px; }
+  /* 安全上下文缺失时的引导 */
+  .fix { background: #2d1316; border-bottom: 1px solid #f85149; padding: 16px 20px; }
+  .fix h3 { color: #ff7b72; font-size: 15px; margin: 0 0 8px; }
+  .fix p { margin: 4px 0; font-size: 13px; color: #ffa198; }
+  .fix .code { background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 4px 8px; font: 12px/1.6 ui-monospace, Consolas, monospace; display: inline-block; }
+  .fix .step { margin: 6px 0; }
+  .fix .step-num { display: inline-block; background: #f85149; color: #fff; border-radius: 50%; width: 20px; height: 20px; text-align: center; font-size: 11px; margin-right: 6px; line-height: 20px; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
+<!-- 安全上下文检测引导（HTTP 公网 IP 下 getUserMedia 被浏览器禁） -->
+<div id="fixBox" class="fix" style="display:none">
+  <h3>⚠️ 需要 HTTPS 才能开启你的摄像头</h3>
+  <p>当前页面运行在 <code id="fixOrigin"></code>，浏览器在非安全上下文里会禁用摄像头/麦克风采集。</p>
+  <div class="step"><span class="step-num">1</span> 方案 A（推荐，1 分钟）：<a id="chromeFlagsLink" href="chrome://flags/#unsafely-treat-insecure-origin-as-secure" target="_blank" style="color:#58a6ff">打开 Chrome flags 配置页</a>，把下面这行复制粘贴到 "Insecure origins treated as secure" 里：<br>
+    <span class="code" id="fixOriginList"></span><br>
+    然后点 Relaunch 重启 Chrome。</div>
+  <div class="step"><span class="step-num">2</span> 方案 B：用 SSH 隧道绕过。在你本机命令行跑：<br>
+    <span class="code">ssh -N -L 8083:127.0.0.1:8083 root@120.48.95.95</span><br>
+    然后浏览器打开 <a href="http://localhost:8083" style="color:#58a6ff">http://localhost:8083</a>（localhost 算 secure context）。</div>
+  <div class="step"><span class="step-num">3</span> 方案 C（长期）：<code>https://120.48.95.95</code> 自签 HTTPS 也可以——在 Chrome 看到"不是私密连接"时点"高级 → 继续访问"。</div>
+</div>
 <header>
-  <h1>QuickMeet · 浏览器 ↔ SFU 互通验证</h1>
+  <h1>QuickMeet · 1:1 视频会议测试 <span class="badge">独立测试页</span></h1>
   <div class="row">
-    <input id="gateway" value="http://127.0.0.1:8083" size="26">
+    <input id="gateway" value="http://120.48.95.95:8083" size="26">
     <input id="room" value="interop" size="9">
     <label>流 <select id="stream">
-      <option value="camera">摄像头</option>
+      <option value="camera">摄像头 + 麦克风</option>
       <option value="screen">屏幕共享</option>
-      <option value="mic">麦克风</option>
+      <option value="mic">仅麦克风</option>
     </select></label>
-    <label>时长 <input id="dur" value="15" size="4"> s</label>
-    <button id="start">开始验证</button>
+    <button id="start">开始视频会议</button>
     <button class="ghost" id="stop" disabled>停止</button>
-    <a href="/meet" style="background:#246fe0;color:#fff;text-decoration:none;border-radius:6px;padding:7px 13px;font-size:13px;font-weight:600;">进入完整视频会议室 (Jitsi 风格) ↗</a>
   </div>
 </header>
 <div class="banner">
-  链路：<span class="pill">本浏览器</span> → WebRTC（本端真实编解码）→ <span class="pill">ICE 网关 /session</span> →
-  <span class="pill">QM-SFU（webrtc-rs 真实编解码）</span>。SDP/ICE 经 <code>/session</code> 互换，媒体走 ICE 直连；
-  STUN/TURN 留空，全程只用内网 host candidate，无任何公网上报。
+  真实 1:1 WebRTC 视频会议 · 不模拟、不降级 · 摄像头直连 SFU · VP8 + Opus
 </div>
 <main>
   <section class="card">
@@ -89,11 +105,9 @@ const log = (msg, cls) => {
 const setPill = (txt, cls) => { $("statePill").textContent = txt; $("statePill").className = "pill " + (cls || ""); };
 
 const S = {
-  gw: null, room: null, pc: null, statsTimer: null, frames: 0, bytesIn: 0, bytesOut: 0,
-  codecs: [], latency: null, firstFrameAt: null, result: null, active: false, remoteStreams: 0,
-  mediaStart: null, firstFrameReceivedAt: null, endToEndMs: null, rvfc: false,
-  handshakeAt: null, anchorAt: null,
-  packetArrivalMs: null, decodedMs: null, renderMs: null,
+  gw: null, room: null, pc: null, statsTimer: null,
+  codecs: [], active: false, remoteStreams: 0,
+  waiting: null, stopPromise: null, localStream: null,
 };
 
 // 指标行：按标签 upsert（标签可以是中文，不能依赖 `\W` 清洗后的 id）。
@@ -249,7 +263,10 @@ async function post(path, body) {
 }
 
 function newPc() {
-  const pc = new RTCPeerConnection({ iceServers: [] });   // 内网直连，不接触公网 STUN
+  // 公网部署走 QuickRelay STUN（反射候选穿透 NAT）；
+  // 本地测试可用 ?stun=stun:127.0.0.1:13478 覆盖。
+  const stunUrl = new URLSearchParams(location.search).get('stun') || 'stun:120.48.95.95:3478';
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: stunUrl }] });
   pc.onicecandidate = (e) => {
     if (!e.candidate) return;
     // 完整 init 对象（candidate + sdpMid + sdpMLineIndex）一起上报；网关原样
@@ -291,49 +308,45 @@ async function run() {
   S.active = true; $("start").disabled = true; $("stop").disabled = false; $("log").textContent = "";
   $("stats").innerHTML = "";
   statRows.clear();
-  S.gw = $("gateway").value.trim().replace(/\/$/, "") || "http://127.0.0.1:8081";
-  S.room = $("room").value.trim() || "interop-1";
+  S.gw = $("gateway").value.trim().replace(/\/$/, "") || "http://127.0.0.1:8083";
+  S.room = $("room").value.trim() || "interop";
   const kind = $("stream").value;
-  const dur = Math.max(2, parseInt($("dur").value, 10) || 15);
   setPill("connecting", "warn");
-  log(`网关 ${S.gw} 房间 ${S.room} 流 ${kind} 时长 ${dur}s`);
+  log(`网关 ${S.gw} 房间 ${S.room} 流 ${kind}`);
   try {
     const health = await (await fetch(S.gw + "/healthz")).json();
     if (health.ok !== true) throw new Error("网关未就绪：" + (health.note || "未知"));
-    log(`网关存活：${health.service}，会话数 ${health.sessions}（媒体走 ICE 直连，网关不经手媒体字节）`);
+    log(`网关存活：${health.service}，会话数 ${health.sessions}（多人 Hub 模式）`);
     addStatRow("网关", S.gw + "/healthz");
 
-    // 1. 先登记会话（PC 的 onicecandidate 回调引用 S.sid，必须先拿到 sid）
+    // 0. secure context 硬检查——不满足直接引导，不降级
+    if (!navigator.mediaDevices || !window.isSecureContext) {
+      showFixBox();
+      throw new Error("需要 HTTPS 或 localhost 才能开启摄像头/麦克风（浏览器安全上下文限制）");
+    }
+
+    // 1. 先登记会话
     S.sid = await post(`/session/register`, { room: S.room, role: "browser" }).then(j => j.sid);
     log(`会话 ${S.sid}`);
     S.pc = newPc();
 
-    // 2. 拉本地媒体（若在非 HTTPS 公网 IP 下 navigator.mediaDevices 被浏览器禁用，或无摄像头/麦克风，自动降级为 Canvas+WebAudio 合成真实流）
+    // 2. 拉本地媒体（直接 await，不做 synthetic 降级）
     const constraints = kind === "screen"
       ? { video: { displaySurface: "monitor", frameRate: { ideal: 30 } }, audio: true }
       : kind === "mic" ? { audio: true } : { video: true, audio: true };
     let stream;
-    if (navigator.mediaDevices && (kind === "screen" ? navigator.mediaDevices.getDisplayMedia : navigator.mediaDevices.getUserMedia)) {
-      try {
-        stream = kind === "screen"
-          ? await navigator.mediaDevices.getDisplayMedia(constraints)
-          : await navigator.mediaDevices.getUserMedia(constraints);
-      } catch (e) {
-        log(`摄像头/麦克风采集受限（${e.name}: ${e.message}），自动切换为合成音视频流继续验证`, "warn");
-        stream = createSyntheticMediaStream(kind);
-      }
-    } else {
-      log(`当前为非 HTTPS 地址（${location.origin}），浏览器禁用了 navigator.mediaDevices；已自动切换为 Canvas 30fps + WebAudio 真实编码流继续验证`, "warn");
-      stream = createSyntheticMediaStream(kind);
+    try {
+      stream = kind === "screen"
+        ? await navigator.mediaDevices.getDisplayMedia(constraints)
+        : await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (e) {
+      log(`摄像头/麦克风访问失败（${e.name}: ${e.message}）`);
+      throw e;
     }
     $("local").srcObject = stream;
     for (const t of stream.getTracks()) S.pc.addTrack(t, stream);
     const localTrack = stream.getVideoTracks()[0] || stream.getAudioTracks()[0];
     if (localTrack) {
-      // `getMetadata()` 仅 VideoTrack 独有，且不是所有 Chromium 都实现；
-      // `getCapabilities()` 音视频都有，取 range 的 max 作为本端实际能力。
-      // 各浏览器实现不齐：Firefox 没有 `getCapabilities`，部分 Chromium 构建
-      // 上它返回 undefined 而不是 Promise。全部当可选 API 处理，缺失就跳过。
       let caps = {};
       try {
         const p = typeof localTrack.getCapabilities === "function"
@@ -351,45 +364,29 @@ async function run() {
       if (actual && actual.width) {
         addStatRow("本端实际分辨率", `${actual.width}x${actual.height}`);
         addStatRow("本端实际帧率", actual.frameRate || "—");
-        log(`本端实际采集 ${actual.width}x${actual.height}@${actual.frameRate || "?"}fps`);
       }
     }
 
-    // 3. offer/answer 经 /session 互换（信令唯一跨进程的一步）
+    // 3. offer/answer
     const t0 = performance.now();
     const offer = await S.pc.createOffer();
     await S.pc.setLocalDescription(offer);
     let answer = await post(`/session/${S.sid}/sdp`, { sdp: S.pc.localDescription });
-    // 网关可能把对方的 SDP 原样塞进 `sdp` 字段，也可能把 RTCSessionDescription
-    // 对象整体放进去：两种都支持，缺 `sdp` 字段时轮询 GET 拿。
     if (!answer || typeof answer.sdp !== "string") {
       let got = null;
       for (let i = 0; i < 50 && !got; i++) {
         await new Promise(r => setTimeout(r, 200));
         const f = await (await fetch(S.gw + `/session/${S.sid}/sdp`)).json();
-        if (f && f.ok && typeof f.sdp === "string") got = { sdp: f.sdp, type: f.kind === "offer" ? "answer" : "answer" };
+        if (f && f.ok && typeof f.sdp === "string") got = { sdp: f.sdp, type: "answer" };
       }
-      if (!got) throw new Error("未收到对端 SDP（SFU 侧未在 --duration 内应答）");
+      if (!got) throw new Error("未收到 Hub answer（Hub 未应答）");
       answer = got;
     }
     await S.pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
     log(`answer 字节数 ${answer.sdp.length}`);
     addStatRow("对端 SDP 字节", answer.sdp.length);
-    // 打出音频 m 线，用来核对 channels/48000/fmtp——音频收包不解码时
-    // 先看这一段有没有 2 声道或 fmtp 协商分歧。
-    const am = (answer.sdp.split("m=audio").pop() || "")
-      .split(/\r?\nm=/)[0]
-      .replace(/\r?\n/g, " | ");
-    log("answer 音频 m 线: " + am);
 
-    // 3b. 补齐 SFU 侧的 trickled candidate（浏览器是 offerer，SFU 是 answerer，
-    // 它的 candidate 只能靠自己 GET 拉，不能靠 POST /ice 的返回值带回来）。
-    //
-    // 重要：不能"拿到第一条就收工"。SFU 每条 m 线各有一条 candidate
-    // （视频 sdpMLineIndex=0、音频 sdpMLineIndex=1），它们在不同时刻产生；
-    // 只补视频那条的话 ICE 只会打通一条 m 线，另一条永不完成，
-    // 整个 connectionState 最终 failed。所以：拿第一条之后继续拉到稳定
-    // （连续 3 次没有新增）或超过 12s 才停。
+    // 3b. 补齐 SFU 侧 trickled candidate
     let candSeen = 0;
     let idleRounds = 0;
     const tCand = Date.now();
@@ -400,39 +397,16 @@ async function run() {
       while (candSeen < list.length) {
         const c = list[candSeen++];
         if (!c || !c.candidate) continue;
-        // 打印完整 init（sdpMid / sdpMLineIndex 是否成对，AC5 的硬证据）。
-        log("SFU candidate sdpMid=" + JSON.stringify(c.sdpMid)
-            + " sdpMLineIndex=" + JSON.stringify(c.sdpMLineIndex)
-            + " " + c.candidate);
+        log("Hub candidate sdpMid=" + JSON.stringify(c.sdpMid)
+            + " sdpMLineIndex=" + JSON.stringify(c.sdpMLineIndex));
         try { await S.pc.addIceCandidate(c); added++; }
         catch (e) { log("addIceCandidate 失败：" + e.message, "bad"); }
       }
       idleRounds = added > 0 ? 0 : idleRounds + 1;
-      if (idleRounds >= 3) break;   // 候选已稳定
+      if (idleRounds >= 3) break;
       await new Promise(r => setTimeout(r, 200));
     }
-    addStatRow("收到 SFU candidate", candSeen);
-    log(`收到 SFU candidate ${candSeen} 条`);
-
-    // 3c. 发布本机时间锚点，读 SFU 侧的媒体起始时间（端到端延迟测量）。
-    try {
-      await fetch(S.gw + `/session/${S.sid}/meta`, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ meta: { browser_register_ms: Date.now() } }),
-      });
-      for (let i = 0; i < 25 && S.mediaStart === null; i++) {
-        const m = await (await fetch(S.gw + `/session/${S.sid}/meta`)).json();
-        if (m && m.peer && typeof m.peer.media_start_unix_ms === "number") {
-          S.mediaStart = m.peer.media_start_unix_ms;
-          addStatRow("SFU 媒体起始", m.peer.media_start_unix_ms);
-          log(`SFU 媒体起始 ${m.peer.media_start_unix_ms} ms（webrtc-rs ${m.peer.webrtc_rs_version || "?"}）`);
-          break;
-        }
-        await new Promise(r => setTimeout(r, 200));
-      }
-      if (S.mediaStart === null) log("未读到 SFU 媒体起始时间锚点，端到端延迟将记为 n/a");
-    } catch (e) { log("元数据读取失败：" + e.message); }
+    addStatRow("收到 Hub candidate", candSeen);
 
     // 4. 等 ICE 连通
     await waitFor(() => S.pc.connectionState === "connected" || S.pc.connectionState === "failed", 20000);
@@ -442,86 +416,40 @@ async function run() {
     addStatRow("握手耗时", S.firstFrameAt.toFixed(0) + " ms");
     setPill("connected", "ok");
 
-    // 端到端延迟锚点 = SFU **首帧真正写入 RTP** 的墙钟（上面从 /meta 读到的
-    // `media_start_unix_ms`）。之前这里覆写成握手完成的 Date.now()：若 SFU 在
-    // 浏览器读到锚点之前就开始推帧（现在确实如此），Date.now() 会**晚于**首帧
-    // 到达时间，`Date.now() - mediaStart` 变成负数或几百毫秒的假延迟。
-    S.handshakeAt = Date.now();
-    S.anchorAt = S.mediaStart;
-    addStatRow("延迟锚点", S.mediaStart !== null
-        ? "SFU 首帧真实写入墙钟（不含握手排队）"
-        : "n/a");
-
     S.statsTimer = setInterval(tickStats, 100);
     await tickStats();
-    await tickStats();
 
-    // 5. 跑满时长，统计端到端指标
-    const startWall = Date.now();
-    while (Date.now() - startWall < dur * 1000) await new Promise(r => setTimeout(r, 1000));
-    S.active = false;
+    // Hub 模式：持续参与会议直到用户手动停止（不再跑满 duration 自动退出）
+    // 统计会在 setInterval 里持续更新。等用户点停止按钮来 close。
+    log("Hub 转发层已建立，等待其他参会者...");
+    S.waiting = new Promise((resolve) => { S.stopPromise = resolve; });
+    await S.waiting;
 
-    // 6. 汇总（getStats 是硬证据，不依赖日志声明）
+    // 5. 汇总
     const fin = await collectStats();
     S.result = {
       generated_at: new Date().toISOString(),
-      gateway: S.gw, room: S.room, stream: kind, duration_s: dur,
+      gateway: S.gw, room: S.room, stream: kind,
       connection_state: S.pc.connectionState,
       ice_connection_state: S.pc.iceConnectionState,
       negotiated_codecs: fin.codecs,
-      inbound_video: fin.inbound, inbound_audio: fin.inboundAudio, outbound_tracks: fin.outbound,
       inbound_video_decoded: (fin.inbound[0] || {}).framesDecoded || 0,
       inbound_video_received: (fin.inbound[0] || {}).framesReceived || 0,
-      inbound_video_dropped: (fin.inbound[0] || {}).framesDropped || 0,
       inbound_audio_packets: (fin.inboundAudio[0] || {}).packetsReceived || 0,
-      inbound_audio_decoded: (fin.inboundAudio[0] || {}).framesDecoded || 0,
-      inbound_audio_mins: (fin.inboundAudio[0] || {}).mimeType || "—",
       packets_sent: fin.packetsSent, packets_received: fin.packetsRecv,
-      packets_dropped: fin.dropped,
-      bytes_sent: fin.bytesSent, bytes_received: fin.bytesRecv,
-      avg_jitter_sec: fin.avgJitterSec,
-      handshake_ms: S.firstFrameAt,
-      // 端到端媒体延迟 = 首帧解码时刻 - 本端握手完成时刻。
-      handshake_local_to_decode_ms:
-        S.endToEndMs === null || S.handshakeAt === null || S.mediaStart === null
-          ? null
-          : Math.max(0, S.endToEndMs - (S.handshakeAt - S.mediaStart)),
-      remote_tracks: S.remoteStreams,
-      latency_anchor_unix_ms: S.mediaStart,
-      latency_anchor_semantics: "SFU 首帧真正写入 RTP 的墙钟（来自 /meta）；浏览器 Date.now 与 SFU 同机同时钟",
-      handshake_unix_ms: S.handshakeAt,
-      handshake_gap_ms: S.mediaStart !== null && S.handshakeAt !== null
-        ? S.handshakeAt - S.mediaStart
-        : null,
-      handshake_gap_note: "两端 connected 时刻之差：webrtc-rs 在 ICE 校验通过即报 connected，Chrome 等 DTLS 完成才报；这段属于连接建立，不是媒体延迟",
-      first_frame_received_unix_ms: S.firstFrameReceivedAt,
-      first_frame_source: S.decodedMs !== null ? "inbound-rtp.framesDecoded" : (S.packetArrivalMs !== null ? "inbound-rtp.framesReceived" : "video 元素兜底"),
-      packet_arrival_ms: S.packetArrivalMs,
-      decode_done_ms: S.decodedMs,
-      render_latency_ms: S.renderMs,
-      raw_send_to_decode_ms: S.endToEndMs,
-      end_to_end_ms: mediaLatencyMs(),
-      media_latency_definition: "本端 connected → 首帧解码完成（排除握手）",
-      end_to_end_verdict: mediaLatencyMs() === null
-        ? "n/a"
-        : (mediaLatencyMs() <= 200 ? "PASS (≤200ms)" : "FAIL (>200ms)"),
-      note_latency: "end_to_end=本端 connected → 首帧解码完成（已扣 handshake_gap_ms，即 DTLS 握手开销）；raw_send_to_decode=从 SFU 首帧写入墙钟起的原始差值；packet_arrival / decode_done / render 均相对 SFU 锚点",
+      handshake_ms: S.firstFrameAt, remote_tracks: S.remoteStreams,
+      hub_mode: true,
     };
-    log(`验证结束：协商 ${fin.codecs.map(c => c.mimeType).join("/")}，发送 ${fin.packetsSent} 包，收到 ${fin.packetsRecv} 包，丢包 ${fin.dropped}`);
-    log("延迟分段：包到达 " + (S.packetArrivalMs === null ? "n/a" : S.packetArrivalMs) +
-        " ms / 解码完成 " + (S.decodedMs === null ? "n/a" : S.decodedMs) +
-        " ms / 上屏 " + (S.renderMs === null ? "n/a" : S.renderMs) + " ms");
-    log(S.endToEndMs === null
-      ? "端到端延迟：未取得（无媒体起始时间锚点或无视频首帧）"
-      : `端到端延迟 ${S.endToEndMs} ms（${S.endToEndMs <= 200 ? "PASS ≤200ms" : "FAIL >200ms"}）`);
+    log(`会议结束：协商 ${fin.codecs.map(c => c.mimeType).join("/")}，发送 ${fin.packetsSent} 包，收到 ${fin.packetsRecv} 包`);
     $("report").disabled = false;
   } catch (e) {
-    log("验证失败：" + e.message, "bad");
+    log("失败：" + e.message, "bad");
     setPill("failed", "bad");
   } finally {
     S.active = false; $("start").disabled = false; $("stop").disabled = true;
     clearInterval(S.statsTimer);
-    if (S.pc) { try { await S.pc.close(); } catch (e) { /* 已关闭或无活动会话 */ } S.pc = null; }
+    if (S.pc) { try { await S.pc.close(); } catch (_) {} S.pc = null; }
+    if (S.localStream) { S.localStream.getTracks().forEach(t => t.stop()); }
   }
 }
 
@@ -617,8 +545,11 @@ function createSyntheticMediaStream(kind) {
   return new MediaStream(tracks);
 }
 
+$("stop").onclick = () => {
+  if (S.stopPromise) { S.stopPromise(); S.stopPromise = null; }
+  if (S.localStream) { S.localStream.getTracks().forEach(t => t.stop()); S.localStream = null; }
+};
 $("start").onclick = run;
-$("stop").onclick = () => { S.active = false; if (synthCleanup) { synthCleanup(); synthCleanup = null; } };
 $("report").onclick = async () => {
   if (!S.result) return;
   const txt = JSON.stringify(S.result, null, 2);
@@ -639,7 +570,21 @@ $("copy").onclick = async () => {
   }
 };
 
-// 自动将网关地址填入当前浏览器访问的 origin，并自动探测服务端正在等待的 SFU 房间名（避免 --room vp8 与默认 interop 不匹配）
+// 安全上下文缺失时显示引导横幅 + 禁用开始按钮
+function showFixBox() {
+  const box = $("fixBox");
+  if (!box) return;
+  box.style.display = "block";
+  $("fixOrigin").textContent = location.origin;
+  // Chrome flags 链接
+  const flagsList = location.hostname === "localhost" || location.hostname === "127.0.0.1"
+    ? `${location.protocol}//${location.host}`
+    : location.origin;
+  $("fixOriginList").textContent = flagsList;
+  $("start").disabled = true;
+}
+
+// 自动将网关地址填入当前浏览器访问的 origin，并做 secure context 检测
 (async function autoInitPage() {
   if (location.protocol === "http:" || location.protocol === "https:") {
     $("gateway").value = location.origin;
@@ -650,12 +595,18 @@ $("copy").onclick = async () => {
         const sfuSess = data.sessions.find((s) => s.role === "sfu" && s.room);
         if (sfuSess) {
           $("room").value = sfuSess.room;
-          log(`已自动匹配服务端待命 SFU 房间：room=${sfuSess.room} (sid=${sfuSess.sid})`);
+          log(`已自动匹配 Hub 房间：room=${sfuSess.room}`);
         }
       }
     } catch (_) {}
   }
-  log("页面就绪。点「开始验证」即可发起 WebRTC 互通（HTTP 非安全源下会自动降级为合成编码流）。");
+  // secure context 检测
+  if (!navigator.mediaDevices || !window.isSecureContext) {
+    showFixBox();
+    log("⚠️ 需要 HTTPS 或 localhost 才能开启摄像头（浏览器安全上下文限制）");
+    return;
+  }
+  log("页面就绪 · 点「开始视频会议」即可发起多人 WebRTC 互通（Hub 模式，多 tab 自动加入）");
 })();
 </script>
 </body>

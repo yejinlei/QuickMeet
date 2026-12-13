@@ -23,9 +23,13 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 anyhow = { workspace = true }
 chrono = { workspace = true }
+flume = { version = "0.11", optional = true }
+webrtc = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
+parking_lot = { workspace = true, optional = true }
 
 [features]
 default = []
 # 浏览器互通入口（`--interop`）需要 webrtc-rs；默认构建不拉取它。
 # 用法：cargo run -p qm-demo --features webrtc -- --interop --stream camera
-webrtc = ["qm-media/webrtc"]
+webrtc = ["qm-media/webrtc", "dep:flume", "dep:webrtc", "dep:bytes", "dep:parking_lot"]

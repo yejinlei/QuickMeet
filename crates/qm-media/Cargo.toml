@@ -20,6 +20,9 @@ serde_json = { workspace = true }
 tracing = { workspace = true }
 parking_lot = { workspace = true }
 
+# MCU 引擎：ffmpeg 合成 RTP 输出经 flume channel 交给 Hub 消费。
+flume = { workspace = true }
+
 # 可选的原生编解码实现（需要 C 工具链，默认关闭；本阶段只提供确定性纯 Rust 实现）
 opus = { version = "0.4", optional = true }
 openh264 = { version = "0.9", optional = true }

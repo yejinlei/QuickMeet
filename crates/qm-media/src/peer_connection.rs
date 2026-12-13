@@ -50,7 +50,8 @@ use webrtc::data_channel::data_channel_state::RTCDataChannelState;
 use webrtc::ice_transport::ice_candidate::RTCIceCandidateInit;
 use webrtc::ice_transport::ice_gathering_state::RTCIceGatheringState;
 use webrtc::media::Sample;
-use webrtc::ice_transport::ice_server::RTCIceServer;
+#[cfg(feature = "webrtc")]
+pub use webrtc::ice_transport::ice_server::RTCIceServer;
 use webrtc::peer_connection::configuration::RTCConfiguration;
 use webrtc::peer_connection::policy::ice_transport_policy::RTCIceTransportPolicy;
 use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
@@ -399,6 +400,20 @@ async fn debug_dump(pair: &Pair) {
     }
 }
 
+/// 收到远端 track payload 时的回调（给 SFU 转发层用）。
+///
+/// 闭包参数：`(rtp_packet, mime_type)` —— `rtp_packet` 是**完整 RTP 包**
+/// （含 header + payload，已 SRTP 解密）；mime 来自 `track.codec().capability.mime_type`
+/// （如 `"video/VP8"`、`"audio/opus"`）。回调是同步调用，不要在这里做耗时操作。
+///
+/// SFU 转发必须透传**完整 RTP 包**而不是纯 payload：Hub 用
+/// `TrackLocalStaticRTP::write_rtp` 原样转发，才能保留 RTP 头里的
+/// `timestamp` / `sequence_number` / `marker`，浏览器解码器才能把分散的
+/// RTP 包重组回完整 VP8/H.264 帧（`framesDecoded > 0`）。若只传 payload，
+/// Hub 端用 `TrackLocalStaticSample` 重建会把**每个 RTP 包当成一帧**，
+/// 浏览器收得到包却永远解不出画面。
+pub type TrackPayloadCb = Arc<dyn Fn(&webrtc::rtp::packet::Packet, &str) + Send + Sync>;
+
 /// 给一个 PeerConnection 挂齐所有回调（纯同步，无网络副作用）。
 pub fn attach_handlers(
     pc: Arc<RTCPeerConnection>,
@@ -408,6 +423,7 @@ pub fn attach_handlers(
     candidates: CandidateBox,
     data_slot: DataChannelBox,
     data_msgs: MessageBox,
+    payload_cb: Option<TrackPayloadCb>,
 ) {
     // 收到远端媒体轨道：计数、留协商结果、起任务持续消费 RTP（媒体往返的计量点）。
     pc.on_track(Box::new(move |track, _receiver, _transceiver| {
@@ -417,9 +433,11 @@ pub fn attach_handlers(
             track.codec().capability.mime_type,
             track.codec().capability.clock_rate
         );
-        codecs.lock().push(codec_desc);
+        codecs.lock().push(codec_desc.clone());
         let packets = packets.clone();
+        let mime = track.codec().capability.mime_type.clone();
         let debug = std::env::var("QM_WEBRTC_DEBUG").is_ok();
+        let cb = payload_cb.clone();
         tokio::spawn(async move {
             let mut buf = vec![0u8; 1500];
             let mut n = 0u32;
@@ -427,12 +445,16 @@ pub fn attach_handlers(
                 match track.read(&mut buf).await {
                     Ok((pkt, _ext)) => {
                         n += 1;
-                        // 实时更新计数，而不是等 read loop 退出才刷一次：
-                        // 验收报告要的是"媒体确实往返了"这个可观测事实，
-                        // 等 buffer 关闭才写入会让"链路在跑"和"没在跑"在报告里长得一样。
                         {
                             let mut nlock = packets.lock();
                             *nlock += 1;
+                        }
+                        // 转发层订阅：把**完整 RTP 包** + codec mime 吐给外层 Hub
+                        // （Hub 原样透传进其他 BrowserNode 的 RTP writer，
+                        // 实现 1:N / N:N SFU 转发）。1:1 互通不传 payload_cb，
+                        // 这里自然 no-op。
+                        if let Some(cb) = &cb {
+                            cb(&pkt, &mime);
                         }
                         if debug && n == 1 {
                             eprintln!(
@@ -575,6 +597,7 @@ pub async fn new_pair_with_config(
         pair.cands1.clone(),
         Arc::new(parking_lot::Mutex::new(None)),
         pair.msgs1.clone(),
+        None,
     );
     attach_handlers(
         pc2,
@@ -584,6 +607,7 @@ pub async fn new_pair_with_config(
         pair.cands2.clone(),
         pair.slot2.clone(),
         pair.msgs2.clone(),
+        None,
     );
 
     Ok(pair)

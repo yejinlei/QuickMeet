@@ -102,17 +102,43 @@ pub struct SignalRouter {
     state: Arc<Mutex<State>>,
     /// 房间 / 预约状态机（QM-005）。SDP 转发状态仍在 `state` 里。
     pub room: rooms::RoomManager,
+    /// 可选 JWT 校验器。`auth.enabled=false` 时为 `None`，路由直接放行；
+    /// `auth.enabled=true` 时从 Authorization 头取 Bearer token 校验，
+    /// 无 token / token 非法一律返回 401 —— 不会泄漏房间列表等任何业务数据。
+    verifier: Option<Arc<auth::JwtVerifier>>,
 }
 
 impl SignalRouter {
     /// 按配置构造路由器。
     pub fn new(cfg: Arc<qm_common::AppConfig>) -> Self {
+        let verifier = auth::JwtVerifier::new(&cfg.auth);
+        let verifier = if verifier.enabled() {
+            Some(Arc::new(verifier))
+        } else {
+            None
+        };
         let room = rooms::RoomManager::new(cfg.clone());
         Self {
             cfg,
             state: Arc::new(Mutex::new(State::default())),
             room,
+            verifier,
         }
+    }
+
+    /// JWT 预校验入口。返回 `Ok(())` 表示放行，`Err(401)` 表示拒绝。
+    /// `auth.enabled=false` 时直接放行（`verifier=None`）。
+    pub fn verify_auth(&self, auth_header: &str) -> QmResult<()> {
+        if let Some(v) = &self.verifier {
+            v.verify(auth_header).map(|_| ())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// 鉴权是否开启。供健康探针 / 日志在启动期输出当前状态。
+    pub fn auth_enabled(&self) -> bool {
+        self.verifier.is_some()
     }
 
     /// 信令监听端口。
@@ -698,7 +724,29 @@ impl Service<Request<hyper::Body>> for SignalHttp {
         let method = req.method().clone();
         let path = req.uri().path().to_string();
         let inner = self.inner.clone();
+        // 取 Authorization 头（用于 JWT 预校验）。头名大小写不敏感，hyper 自动归一化。
+        let auth_hdr = req
+            .headers()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
         Box::pin(async move {
+            // healthz 跳过 JWT：存活探针通常不带 token。
+            let needs_auth = !path.eq_ignore_ascii_case("/healthz");
+            if needs_auth {
+                if let Err(e) = inner.verify_auth(&auth_hdr) {
+                    let resp = json_err(
+                        StatusCode::UNAUTHORIZED,
+                        format!("JWT 鉴权失败：{e}"),
+                    );
+                    return Ok(Response::builder()
+                        .status(StatusCode::UNAUTHORIZED)
+                        .header("content-type", "application/json")
+                        .body(hyper::Body::from(resp.into_body()))
+                        .map_err(|e| Error::signaling(e.to_string()))?);
+                }
+            }
             let bytes = match hyper::body::to_bytes(req.into_body()).await {
                 Ok(b) => b,
                 Err(e) => {
@@ -736,6 +784,24 @@ async fn handle_request(
 ) -> QmResult<Response<hyper::Body>> {
     let method = req.method().clone();
     let path = req.uri().path().to_string();
+    let auth_hdr = req
+        .headers()
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    // healthz 跳过 JWT：存活探针通常不带 token。
+    let needs_auth = !path.eq_ignore_ascii_case("/healthz");
+    if needs_auth {
+        if let Err(e) = router.verify_auth(&auth_hdr) {
+            let resp = json_err(StatusCode::UNAUTHORIZED, format!("JWT 鉴权失败：{e}"));
+            return Ok(Response::builder()
+                .status(StatusCode::UNAUTHORIZED)
+                .header("content-type", "application/json")
+                .body(hyper::Body::from(resp.into_body()))
+                .map_err(|e| Error::signaling(e.to_string()))?);
+        }
+    }
     let bytes = match hyper::body::to_bytes(req.into_body()).await {
         Ok(b) => b,
         Err(e) => {

@@ -32,6 +32,7 @@ use anyhow::{Context, Result};
 use qm_media::peer_connection::browser_node::BrowserNode;
 use qm_media::peer_connection::codec_assets;
 use qm_media::peer_connection::StreamConfig;
+use qm_media::peer_connection::RTCIceServer;
 use qm_signaling::ice_gateway::{IceGatewayState, start_gateway};
 
 /// 输出一行并立即 flush（重定向到文件时也是实时可见的）。
@@ -260,16 +261,18 @@ fn report_pacing(summaries: Vec<PaceSummary>) {
     }
 }
 
-/// 跑一次浏览器互通会话，直到 `deadline` 到期。
+/// 跑浏览器互通/多人会话，直到 `deadline` 到期。
 ///
-/// 网关与 SFU 同进程：HTTP 网关对外（浏览器），SFU 直接读网关内存态，
-/// 两者共享同一个 [`IceGatewayState`]，不需要 SFU 给自己发 HTTP 请求。
+/// 网关与 SFU Hub 同进程：HTTP 网关对外（浏览器），Hub 直接读网关内存态，
+/// 每个 browser session 对应一个 BrowserNode，Hub 维护所有节点的 payload
+/// 互相转发，实现 1:1 / 1:N / N:N 媒体通路。
 pub async fn run_interop_session(
     room: String,
     streams: Vec<StreamConfig>,
     deadline: Duration,
     gateway_port: u16,
     bind_host: String,
+    mcu: bool,
 ) -> Result<()> {
     let gateway = IceGatewayState::for_local(bind_host.clone(), gateway_port);
     let port = gateway.listen_port();
@@ -283,31 +286,61 @@ pub async fn run_interop_session(
         }
     });
 
-    let sid = gateway.register(&room, "sfu");
-    // SFU 侧没有 TCP 对端可推，自己登记绑定地址：webrtc-rs（`QueryOnly`）把本地
-    // 候选遮蔽成 `<uuid>.local`，网关出网前会按这个地址改写回字面 IP，浏览器才
-    // 连得上。漏登记的话 `own_candidate_addr` 返回 `None`，`.local` 原样透传。
+    let sfu_sid = gateway.register(&room, "sfu");
     let sfu_ip = bind_host
         .parse::<std::net::IpAddr>()
         .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
-    gateway.set_remote_addr(&sid, std::net::SocketAddr::new(sfu_ip, 0));
+    gateway.set_remote_addr(&sfu_sid, std::net::SocketAddr::new(sfu_ip, 0));
     let streams_arc = Arc::new(streams);
-    let node = Arc::new(
-        BrowserNode::new(sid.clone(), &streams_arc).await.with_context(|| {
-            format!("SFU 侧 PeerConnection 创建失败（房间 {room}）")
-        })?,
-    );
 
-    // 已发布给网关的本地 candidate 数（浏览器靠 GET 拉取，这里是可核对的计数）。
-    let local_cands = Arc::new(AtomicU32::new(0));
+    // STUN 配置（与原来一致）
+    let stun_url = std::env::var("INTEROP_STUN_URL")
+        .ok()
+        .or_else(|| std::env::var("QM_TEST_STUN_URL").ok())
+        .or_else(|| {
+            std::env::var("QM_PUBLIC_IP").ok().map(|ip| format!("stun:{ip}:3478"))
+        })
+        .unwrap_or_else(|| "stun:127.0.0.1:3478".to_string());
+    let ice_servers = vec![RTCIceServer {
+        urls: vec![stun_url.clone()],
+        ..Default::default()
+    }];
+
+    // ===== 多人 SFU Hub（可选 MCU 混流模式）=====
+    let hub = if mcu {
+        use qm_media::mcu_engine::McuEngineConfig;
+        let cfg = McuEngineConfig {
+            room_id: room.clone(),
+            ..Default::default()
+        };
+        tracing::info!(
+            room = %room,
+            layout = ?cfg.layout,
+            width = cfg.width,
+            height = cfg.height,
+            fps = cfg.fps,
+            bitrate_kbps = cfg.video_bitrate_kbps,
+            "MCU 混流模式已启用（ffmpeg 合成单路）"
+        );
+        Arc::new(crate::hub::Hub::with_mcu(Some(cfg)))
+    } else {
+        Arc::new(crate::hub::Hub::new())
+    };
+
+    let hub_mode = if mcu {
+        "MCU 混流（ffmpeg 合成单路，2×2 拼接）"
+    } else {
+        "Hub 透传（每个 browser tab → 独立 BrowserNode，1:1 / N:N）"
+    };
 
     say(format!(
-        "\n=== QuickMeet 浏览器互通（YEJ-110）===\n\
+        "\n=== QuickMeet 多人互通（Hub 转发）===\n\
          网关   : {}/\n\
-         会话   : sid={sid} room={room}\n\
+         房间   : room={room}（多人 tab 自动加入）\n\
          本端流 : {} 条（{}）\n\
-         等浏览器打开验证页并点「开始互通」；最长等 {}s。\n\
-         实时观察 : {}/sessions",
+         Hub 模式 : {}\n\
+         实时观察 : {}/sessions\n\
+         等浏览器打开验证页并点「开始互通」；最长等 {}s。\n",
         gw_url,
         streams_arc.len(),
         streams_arc
@@ -315,217 +348,246 @@ pub async fn run_interop_session(
             .map(|s| s.capability.mime_type.as_str())
             .collect::<Vec<_>>()
             .join(" / "),
-        deadline.as_secs(),
+        hub_mode,
         gw_url,
+        deadline.as_secs(),
     ));
 
-    // 等浏览器提交 offer（整个会话共享同一个截止时刻）。
+    // ===== accept loop：每 500ms 扫一次 gateway，处理新 browser session =====
+    let gateway_for_loop = gateway.clone();
+    let hub_for_loop = hub.clone();
+    let streams_for_loop = streams_arc.clone();
+    let ice_for_loop = ice_servers.clone();
     let deadline_at = Instant::now() + deadline;
-    let mut offer = None;
-    while Instant::now() < deadline_at {
-        if let Some((_, sdp)) = gateway.peer_sdp(&sid) {
-            offer = Some(sdp);
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    let offer = offer
-        .context("超时：浏览器没有提交 SDP（打开验证页并点「开始互通」）")?;
-    say(format!("[interop] 收到浏览器 offer（{} 字节）", offer.len()));
+    let handled: Arc<parking_lot::Mutex<std::collections::HashSet<String>>> =
+        Arc::new(parking_lot::Mutex::new(std::collections::HashSet::new()));
+    let gateway_for_tasks = gateway.clone();
 
-    let answer = node
-        .apply_offer(&offer)
-        .await
-        .with_context(|| "apply_offer 失败（set_remote_description / create_answer）")?;
-    let answer_len = answer.len();
-    gateway.set_sdp(&sid, "answer", answer);
-    say(format!("[interop] 已回 answer（{} 字节）", answer_len));
-
-    // 媒体回发：每条轨道一个独立节奏 task（真实 SRTP 加密 + RTP 打包 + DTLS）。
-    //
-    // 为什么不共用一个串行循环：`write_sample` 要做分片 + SRTP 加密，视频单次
-    // 几十毫秒；串行喂法把 20 ms 的音频节奏压在视频后面排队，实测 15 s 只写出
-    // 498 个音频包（期望 ~750），媒体时间轴比墙钟慢三分之一，浏览器只能靠
-    // jitter buffer 插空补——「Opus 清晰无中断」不成立。
-    //
-    // 各 task 只共享 `BrowserNode`（内部 `Mutex<Vec<Writers>>`），
-    // `push_bytes_to_writer` 按 writer 下标路由，音频 task 不会被视频加密阻塞。
-    let pusher = node.clone();
-    let streams_for_push = streams_arc.clone();
-    let gw_push = gateway.clone();
-    let sid_push = sid.clone();
-    // 锚点共享：首帧真正写入 RTP 的那一帧，由各轨回写。
-    // 不能再用「spawn 后固定睡 1s」当锚点——那会在 media 已经开始流之后
-    // 才发布时间戳，浏览器拿它当基准就会得到**负数或几百毫秒的假延迟**。
-    let first_write_ms: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
-    let pacing: Vec<_> = (0..streams_for_push.len())
-        .map(|i| {
-            let p = pusher.clone();
-            let s = streams_for_push[i].clone();
-            let fw = first_write_ms.clone();
-            tokio::spawn(async move { drive_track(i, p, &s, &fw).await })
-        })
-        .collect();
-    let first_write_watch = first_write_ms.clone();
     tokio::spawn(async move {
-        // 等各轨道至少写出一帧，再发布真实锚点。
-        let deadline_anchor = Instant::now() + Duration::from_secs(30);
-        let mut anchor: Option<u64> = None;
-        while Instant::now() < deadline_anchor && anchor.is_none() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            let guard = match first_write_watch.lock() {
-                Ok(g) => g,
-                Err(_) => continue,
-            };
-            if let Some(ms) = *guard {
-                anchor = Some(ms);
-            }
-        }
-        // 发布：媒体起始墙钟就是**首帧真正写入**那一下，不含握手排队。
-        let ms = anchor.unwrap_or_else(|| {
-            SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis() as u64)
-                .unwrap_or(0)
-        });
-        gw_push.set_meta(
-            &sid_push,
-            serde_json::json!({
-                "media_start_unix_ms": ms,
-                "webrtc_rs_version": pusher.report().webrtc_rs_version,
-                "anchor_semantics": "首帧真正写入 RTP 的墙钟（不含握手排队）",
-            }),
-        );
-        say(format!(
-            "[interop] 媒体起始墙钟 {} ms（首帧真实写入；已通过 /session/{sid_push}/meta 发布）",
-            ms
-        ));
-        // 等所有轨道写完（或 writer 断开），汇总送端节奏。
-        // 节奏指标用来区分「SFU 停过」和「浏览器 jitter buffer 缓冲过」：
-        // 前者体现为相邻写入间隔远超帧时长，后者是送端正常而接收端断续。
-        let mut summaries: Vec<PaceSummary> = Vec::new();
-        for t in pacing {
-            match t.await {
-                Ok(Ok(s)) => summaries.push(s),
-                Ok(Err(e)) => tracing::warn!(err = %e, "某条轨道写入中断"),
-                Err(e) => tracing::warn!(err = %e, "送端 task 异常退出"),
-            }
-        }
-        summaries.sort_by_key(|s| s.index);
-        report_pacing(summaries);
-    });
-
-    // 浏览器 candidate → SFU；SFU candidate → 网关内存（浏览器靠 GET 拉取）。
-    //
-    // 两端都是 trickled：SFU 的 candidate 只有在 `create_answer` 之后才产生，
-    // 而且媒体轨道建好后才轮到；所以喂星循环里每次都要重新取一遍待发布
-    // candidate，不能只发布"第一批"。已发布过的按 `candidate` 原文去重，
-    // 浏览器重复 addIceCandidate 同一 candidate 会被拒。
-    let feeder = node.clone();
-    let gw = gateway.clone();
-    let sid_feed = sid.clone();
-    let cands_feed = local_cands.clone();
-    tokio::spawn(async move {
-        let mut seen_remote = 0usize;
-        let mut published = std::collections::HashSet::new();
-        let mut log_every = 0u32;
         loop {
-            // 1) 浏览器 → SFU：按序消费，不重发。
-            let incoming = gw.peer_ice(&sid_feed);
-            while seen_remote < incoming.len() {
-                let c = &incoming[seen_remote];
-                seen_remote += 1;
-                // `.local` 主机名在这里就是字面 IP：网关在 `ice_submit` 里已经
-                // 按浏览器的 TCP 对端地址改写过了（webrtc-rs 0.17.2 解不了 Chrome
-                // 的 mDNS 应答，详见 `_mdns_diag.md`）。原样交给
-                // `add_remote_candidate_init` 即可，不要再碰地址。
-                let complete = qm_signaling::ice_gateway::candidate_is_complete(c);
-                say(format!(
-                    "[interop] 收到浏览器 candidate #{seen_remote}（sdpMid={} sdpMLineIndex={}）
-[interop]   原文: {}",
-                    c.get("sdpMid").and_then(|v| v.as_str()).unwrap_or("—"),
-                    c.get("sdpMLineIndex").and_then(|v| v.as_u64()).unwrap_or(0),
-                    c.get("candidate").and_then(|v| v.as_str()).unwrap_or("?"),
-                ));
-                if feeder.add_remote_candidate_init(&c).await.is_ok() {
-                    tracing::info!(sid = %sid_feed, index = seen_remote, complete, "已接收浏览器 ICE candidate");
-                } else {
-                    tracing::warn!(sid = %sid_feed, init = %c, complete, "浏览器 ICE candidate 应用失败");
-                }
-            }
-            // 2) SFU → 网关：新增的才发布（浏览器自己拉）。
-            let mine = feeder.drain_ice_candidates();
-            for c in mine {
-                // webrtc-rs 从不回填 `sdp_mid`：`ice_candidate.rs` 的 `to_json()`
-                // 硬编码 `Some("")`，整个 `webrtc-0.17.1/src/` 里没有任何地方从
-                // candidate 流算出 mid。浏览器 `addIceCandidate` 要求 `sdpMid` 与
-                // `sdpMLineIndex` 成对且指向正确的 m 线——mid 为空会把 candidate
-                // 挂到错误的 m 线上，另一条 m 线永远等不到候选 → connectionState
-                // failed。mid 就是 m 线序号的字符串（视频 0 / 音频 1），直接换算。
-                let idx = c.sdp_mline_index.unwrap_or(0);
-                let mid = match c.sdp_mid {
-                    Some(m) if !m.is_empty() => m,
-                    _ => idx.to_string(),
-                };
-                // 去重键**只含 candidate 原文，不含 mline 序号**：浏览器给每条 m 线
-                // 开独立的 ICE agent（各自一对本地端口），而 webrtc-rs 0.17.1 的
-                // `compound` ICE 模式只建一个 agent，其唯一 candidate 必须同时交付给
-                // 每一条 m 线。若按原文+mline 去重，视频线拿到候选、音频线一条都
-                // 没有 → 浏览器音频 agent 永远停在 Checking，Opus 收 0 包（实测
-                // `inbound_audio_packets: 0` 就是这个原因）。同一个 candidate 文本
-                // 对不同 mline 是不同候选，必须重复投递。
-                let kind = if idx == 0 { "video" } else { "audio" };
-                let init = serde_json::json!({
-                    "candidate": c.candidate,
-                    "sdpMid": mid,
-                    "sdpMLineIndex": idx,
-                });
-                let key = c.candidate.clone();
-                if !published.insert(key) {
-                    continue;
-                }
-                gw.add_local_ice(&sid_feed, init);
-                let n = cands_feed.fetch_add(1, Ordering::Relaxed) + 1;
-                log_every += 1;
-                if log_every <= 6 || log_every % 10 == 0 {
-                    let cand_len = c.candidate.len();
-                    say(format!(
-                        "[interop] 已发布 SFU candidate #{n}（sdpMid={mid} sdpMLineIndex={idx} \
-                         {kind} 全文 {cand_len} 字节）
-[interop]   原文: {}",
-                    c.candidate,
-                    ));
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    });
-
-    // 周期统计（独立 task，见模块头注释：主流程不能持有长 sleep）。
-    let reporter = node.clone();
-    let cands_report = local_cands.clone();
-    let sid_report = sid.clone();
-    tokio::spawn(async move {
-        let deadline_at_report = Instant::now() + deadline;
-        loop {
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_secs(2)) => {},
-                _ = tokio::time::sleep(deadline) => break,
-            }
-            stats_line(&sid_report, &reporter, cands_report.load(Ordering::Relaxed));
-            if Instant::now() >= deadline_at_report {
+            if Instant::now() >= deadline_at {
                 break;
             }
+
+            let summaries = gateway_for_loop.all_sessions();
+            for summary in summaries {
+                if summary.role != "browser" {
+                    continue;
+                }
+                let was_new = {
+                    let mut h = handled.lock();
+                    h.insert(summary.sid.clone())
+                };
+                if !was_new {
+                    continue;
+                }
+                say(format!(
+                    "[hub] 发现新 browser session sid={}（room={}）",
+                    summary.sid, summary.room
+                ));
+
+                // 为这个 browser session 起一个独立 task：建 BrowserNode、
+                // 等 offer、answer、Hub.register、candidate 转发、周期统计。
+                let gateway_t = gateway_for_tasks.clone();
+                let hub_t = hub_for_loop.clone();
+                let streams_t = streams_for_loop.clone();
+                let ice_t = ice_for_loop.clone();
+                let sid_t = summary.sid.clone();
+                tokio::spawn(async move {
+                    let node = match BrowserNode::new(
+                        sid_t.clone(),
+                        &streams_t,
+                        ice_t,
+                        Some(hub_t.make_payload_cb(sid_t.clone())),
+                    )
+                    .await
+                    {
+                        Ok(n) => Arc::new(n),
+                        Err(e) => {
+                            say(format!(
+                                "[hub] sid={sid_t} BrowserNode::new 失败：{e}"
+                            ));
+                            return;
+                        }
+                    };
+                    say(format!(
+                        "[hub] sid={sid_t} BrowserNode 已创建，等浏览器 offer"
+                    ));
+
+                    // 等浏览器提交 offer
+                    let mut offer: Option<String> = None;
+                    let offer_deadline = Instant::now()
+                        + Duration::from_secs(120);
+                    while Instant::now() < offer_deadline {
+                        if let Some((_, sdp)) = gateway_t.peer_sdp(&sid_t) {
+                            offer = Some(sdp);
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                    }
+                    let offer = match offer {
+                        Some(s) => s,
+                        None => {
+                            say(format!(
+                                "[hub] sid={sid_t} 等 offer 超时 120s，放弃"
+                            ));
+                            return;
+                        }
+                    };
+
+                    let answer = match node.apply_offer(&offer).await {
+                        Ok(a) => a,
+                        Err(e) => {
+                            say(format!(
+                                "[hub] sid={sid_t} apply_offer 失败：{e}"
+                            ));
+                            return;
+                        }
+                    };
+                    let answer_len = answer.len();
+                    // answer 写给**这个 browser** 的 `peer_sdp` 桶（按 sid 直接
+                    // 寻址）。Hub 下 1 个 SFU 对 N 个 browser，每个 browser 的
+                    // PeerConnection 各自独立，answer 不能存到 SFU 自己的桶里。
+                    gateway_t.set_peer_sdp(&sid_t, "answer", answer);
+                    say(format!(
+                        "[hub] sid={sid_t} answer 已发送（{answer_len} 字节）"
+                    ));
+
+                    // 注册进 Hub → 从此 Hub 会把其他节点的 payload 写进这个节点的 writers
+                    hub_t.register(sid_t.clone(), node.clone());
+                    say(format!(
+                        "[hub] sid={sid_t} 已加入 Hub（当前共 {} 个节点）",
+                        hub_t.len()
+                    ));
+
+                    // ===== candidate 转发（每个 BrowserNode 独立 feeder =====
+                    let node_f = node.clone();
+                    let gw_f = gateway_t.clone();
+                    let sid_f = sid_t.clone();
+                    tokio::spawn(async move {
+                        let mut seen_remote = 0usize;
+                        let mut published =
+                            std::collections::HashSet::new();
+                        loop {
+                            let incoming = gw_f.peer_ice(&sid_f);
+                            while seen_remote < incoming.len() {
+                                let c = &incoming[seen_remote];
+                                seen_remote += 1;
+                                let _ =
+                                    node_f.add_remote_candidate_init(c).await;
+                            }
+                            let mine = node_f.drain_ice_candidates();
+                            for c in mine {
+                                let idx = c.sdp_mline_index.unwrap_or(0);
+                                let mid = match c.sdp_mid {
+                                    Some(m) if !m.is_empty() => m,
+                                    _ => idx.to_string(),
+                                };
+                                let key = c.candidate.clone();
+                                if !published.insert(key) {
+                                    continue;
+                                }
+                                // SFU 自己的 candidate 写给**这个 browser** 的
+                                // `peer_ice` 桶（按 sid 直接寻址）。浏览器经
+                                // `GET /session/{sid}/peer-ice` 读到。
+                                gw_f.add_peer_ice(
+                                    &sid_f,
+                                    serde_json::json!({
+                                        "candidate": c.candidate,
+                                        "sdpMid": mid,
+                                        "sdpMLineIndex": idx,
+                                    }),
+                                );
+                            }
+                            tokio::time::sleep(Duration::from_millis(20))
+                                .await;
+                        }
+                    });
+
+                    // ===== 周期统计 =====
+                    let node_r = node.clone();
+                    let sid_r = sid_t.clone();
+                    tokio::spawn(async move {
+                        loop {
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                            stats_line(&sid_r, &node_r, 0);
+                        }
+                    });
+                });
+            }
+
+            tokio::time::sleep(Duration::from_millis(500)).await;
         }
     });
 
-    // 主流程只负责等会话到期，不做长 sleep 以外的等待。
+    // ===== MCU 引擎周期统计（仅在 MCU 模式输出，便于排查合成链路）=====
+    if let Some(eng) = hub.mcu_engine() {
+        let hub_stat = hub.clone();
+        tokio::spawn(async move {
+            let mut last_rebuild: u64 = eng.rebuild_count();
+            let mut last_out: u32 = eng.output_frames();
+            loop {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                // 引擎重建：ffmpeg 需要**新鲜关键帧**才能解出各输入流参数并产帧。
+                // 现有参与者只发增量帧（浏览器仅在轨道开始 + 收到 PLI 时回关键帧），
+                // 一次 PLI 不可靠——浏览器回的那个关键帧可能恰在 ffmpeg 探测窗口
+                // 之外到达。这里记录重建事件（打日志），真正救活由下方
+                // "未产帧即持续 PLI"兜底。
+                let rc = eng.rebuild_count();
+                if rc != last_rebuild {
+                    last_rebuild = rc;
+                    say("[mcu] 引擎已重建，向浏览器请求视频关键帧（PLI）".to_string());
+                }
+                // 引擎有输入但 2s 内没产帧（饿死/等待关键帧）：持续请求关键帧。
+                // 每个 PLI 让浏览器回一个关键帧，反复发保证 ffmpeg 探测窗口或
+                // 解码循环内始终有新鲜关键帧流入，直到引擎恢复产帧。引擎正常
+                // 时 15fps × 2s ≈ 30 帧，out_frames 必然增长，不会误触发。
+                let cur_out = eng.output_frames();
+                if eng.active_inputs() > 0 && cur_out == last_out {
+                    hub_stat.request_keyframes();
+                }
+                last_out = cur_out;
+                let mut slots = Vec::new();
+                for i in 0..eng.slot_count() {
+                    slots.push(eng.slot_sent(i));
+                }
+                say(format!(
+                    "[mcu] inputs={} active={} out_frames={} slots_sent={:?} sig={:#x} vp={} noslot={} feedfail={} delivered_bytes={} delivered_pkts={}",
+                    eng.active_inputs(),
+                    eng.participant_count(),
+                    eng.output_frames(),
+                    slots,
+                    eng.active_slot_signature(),
+                    hub_stat.video_payload_count(),
+                    hub_stat.mcu_no_slot_count(),
+                    hub_stat.mcu_feed_fail_count(),
+                    hub_stat.mcu_delivered_bytes(),
+                    hub_stat.mcu_delivered_packets(),
+                ));
+            }
+        });
+    }
+
+    // ===== 主流程：等 deadline =====
+    say(format!(
+        "[hub] accept loop 已启动，等浏览器接入。Hub 当前 {} 个节点",
+        hub.len()
+    ));
     tokio::time::sleep(deadline).await;
 
-    stats_line(&sid, &node, local_cands.load(Ordering::Relaxed));
-    let final_report = node.report();
-    say(String::from("\n=== 互通结果（SFU 侧）==="));
-    say(serde_json::to_string_pretty(&final_report)?);
-    node.close().await;
+    say(format!(
+        "\n=== 互通结果（Hub 转发，{} 个节点）===",
+        hub.len()
+    ));
+    let final_report = hub.nodes().clone();
+    for entry in &final_report {
+        say(format!(
+            "  sid={} {:?}",
+            entry.sid,
+            entry.node.report()
+        ));
+        entry.node.close().await;
+    }
     Ok(())
 }
+
