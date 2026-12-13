@@ -119,11 +119,17 @@ notify_mobile = true
 
 [ice]
 # 内网 STUN/TURN 穿透配置（对接 QuickRelay）
+# 当前为内网直连形态（Epic 约束 3）：全空 → iceServers 恒为空数组，
+# host candidate 直连，不接触公网 STUN/TURN。先验证信令通路。
+#
+# 公网参会场景（参会端在公网、SFU/QuickRelay 部署在 120.48.95.95）时，
+# 再按下方注释解开，并加 allow_public = true 放行公网地址：
 stun_urls = []
 turn_urls = []
 turn_username = ""
 turn_credential = ""
 force_relay = false
+# allow_public = true
 #
 # ---- 公网参会场景（TURN 临时凭证，密钥不下发浏览器）----
 # 参会端在公网、SFU 部署在带公网 IP 的服务器时，填以下字段即可，
