@@ -26,6 +26,7 @@ tokio = { workspace = true }
 # tokio-tungstenite 只被 server.rs 用到，协议分发核心（WsRouter::dispatch）
 # 不依赖它，单测可以离线断言。
 tokio-tungstenite = { workspace = true }
+futures-util = "0.3"
 jsonwebtoken = { workspace = true }
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }

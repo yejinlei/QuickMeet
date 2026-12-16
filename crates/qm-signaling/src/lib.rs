@@ -36,6 +36,7 @@ pub mod sip_bridge;
 pub mod whiteboard;
 pub mod ice_gateway;
 pub mod rooms;
+pub mod server;
 pub mod ws;
 
 use std::net::{IpAddr, SocketAddr};
@@ -841,8 +842,16 @@ pub async fn start(cfg: Arc<qm_common::AppConfig>) -> QmResult<()> {
         port,
     );
     let router = SignalRouter::new(cfg.clone());
-    tracing::info!(%host, %port, "信令服务启动（仅监听内网地址）");
+    let ws_port = port.saturating_add(1);
+    tracing::info!(%host, %port, ws_port, tls = cfg.auth.tls.enabled, "信令服务启动（HTTP + WS/WSS）");
     scheduler_task(router.clone());
+    let ws_cfg = cfg.clone();
+    let ws_router = router.clone();
+    tokio::spawn(async move {
+        if let Err(e) = server::start_ws_server(ws_cfg, ws_router, ws_port).await {
+            tracing::error!(err = %e, "WS/WSS 信令服务退出");
+        }
+    });
     let server = hyper::Server::bind(&addr).serve(hyper::service::make_service_fn(move |_| {
         let router = router.clone();
         async move {
