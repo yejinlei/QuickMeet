@@ -946,7 +946,7 @@ sequenceDiagram
     E->>Sub: write_rtp 广播唯一合成视频轨
     Note over E,F: 若 out_frames 未增长 → 每 2s 发 PLI 请求关键帧
 </div></div>
-<p><strong>验证</strong>：<code>McuEngine::output_frames()</code> 运行时计数；e2e 测试打印 <code>"MCU 闭环：合成输出 {} 帧（引擎计数 {}），slot0 已喂 {} 包"</code>。</p>
+<p><strong>验证</strong>：<code>McuEngine::output_frames()</code> 运行时计数；e2e 测试打印 <code>"MCU 闭环：合成输出 {} 帧（引擎计数 {}），slot0 已喂 {} 包"</code>。引擎内置 <code>qm-mcu-placeholder</code> 2fps VP8 占位帧保活线程，当某活跃槽位超过 900ms 无真实包时自动补帧，避免多路 <code>xstack</code> 饿死断流。</p>
 <h3 id="5-5-场景四-屏幕共享-白板-投票">5.5 场景四：屏幕共享 / 白板 / 投票</h3>
 <ul>
 <li><strong>屏幕共享</strong>：<code>screen-share</code> 信令 + H.264 流（<code>--stream screen</code>）。</li>

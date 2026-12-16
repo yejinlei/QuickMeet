@@ -603,7 +603,7 @@ flowchart LR
     HUB -->|"--sfu"| SFU
     HUB -->|"--mcu"| MCU
 </div></div>
-<p><strong>核心切换点</strong>：<code>Hub</code>（<code>demos/qm-demo/src/hub.rs</code>）的 <code>with_mcu</code> 标志——<code>true</code> 时把帧喂给 <code>McuEngine::feed_video</code>（MCU 主路径），<code>false</code> 时走 <code>Forwarding</code> 转发（SFU 主路径）。由 CLI <code>--sfu</code>/<code>--mcu</code> 决定。</p>
+<p><strong>核心切换点</strong>：<code>Hub</code>（已下沉至 <code>crates/qm-sfu/src/hub.rs</code>，<code>demos/qm-demo/src/hub.rs</code> 保留重导出门面）的 <code>with_mcu</code> 标志——<code>true</code> 时把帧喂给 <code>McuEngine::feed_video</code>（MCU 主路径，内置 <code>qm-mcu-placeholder</code> 2fps VP8 占位帧保活线程，防止静默槽位导致 <code>xstack</code> 饿死），<code>false</code> 时走 <code>Forwarding</code> 转发（SFU 主路径）。</p>
 <h3 id="3-4-4-1-视图模型-kruchten">3.4 4+1 视图模型（Kruchten）</h3>
 <p>4+1 视图是软件架构的标准描述框架：四类视图回答「系统由什么构成、如何运行、如何组织、如何部署」，+1 场景视图把关键用例串成可验证的故事。下面用五张图对应 QuickMeet 的五个视图——每张图的组件名都是真实 crate/模块/文件，不画臆想组件。</p>
 <p><strong>部署拓扑三情况总览</strong>——QuickMeet 的媒体链路随参会者与 SFU 的<em>网络位置</em>分三种，物理视图与场景视图分别覆盖它们。先看总览图，再看各情况明细。</p>
@@ -1554,7 +1554,7 @@ flowchart LR
 </tr>
 </tbody>
 </table>
-<p><strong>启动流程</strong>：解析 CLI → 合并 <code>AppConfig::init()</code> → 初始化 logging → 若 <code>--interop</code> 调 <code>run_interop_session()</code>，否则启动信令 WS + <code>Hub</code>（SFU 模式）或 <code>McuEngine</code>（MCU 模式）。</p>
+<p><strong>启动流程</strong>：解析 CLI → 合并 <code>AppConfig::init()</code> → 初始化 logging → 若 <code>--interop</code> 调 <code>run_interop_session()</code>，若 <code>--signal</code> 则同时启动 HTTP 信令（<code>signaling_port</code>，默认 <code>8081</code>）与真实 <strong>WS/WSS 信令服务</strong>（<code>crates/qm-signaling/src/server.rs</code>，监听 <code>signaling_port + 1</code> 默认 <code>8082</code>，支持 <code>tokio-rustls</code> TLS 加密与握手期 JWT 校验，前端 <code>QuickMeetClient.connect()</code> 直连）。</p>
 <h3 id="4-6-2-hub-转发层-hub-rs">4.6.2 Hub 转发层（<code>hub.rs</code>）</h3>
 <p><code>Hub{nodes, rooms, on_payload}</code>，<code>HubStats{bytes_in/bytes_out/frames_in/frames_out/active_nodes}</code>，<code>request_pli(ssrc)</code>（生成 PLI RTCP 包并 <code>write_rtcp</code>）、<code>stats_line()</code>。<strong>MCU 切换点</strong>：<code>with_mcu</code> 为 true 时帧喂给 <code>McuEngine::feed_video</code>，否则走 <code>Forwarding</code> 转发。</p>
 <h3 id="4-6-3-互操作网关-interop-rs">4.6.3 互操作网关（<code>interop.rs</code>）</h3>
