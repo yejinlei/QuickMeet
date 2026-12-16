@@ -50,6 +50,8 @@
     <a href="clients.html">客户端指南</a>
     <a href="user-manual.html">用户手册</a>
     <a href="architecture-manual.html">架构手册</a>
+    <a href="https://yejinlei.github.io/QuickRelay/" target="_blank" style="color:#38bdf8;">QuickRelay ↗</a>
+    <a href="https://yejinlei.github.io/QuickMedia/" target="_blank" style="color:#a78bfa;">QuickMedia ↗</a>
     <a href="https://github.com/yejinlei/QuickMeet" target="_blank">GitHub</a>
   </div>
 </nav>
@@ -107,6 +109,38 @@
       <span class="go">进入架构手册 →</span>
     </a>
   </div>
+</section>
+
+<section class="section">
+  <h2>全栈实时音视频生态协同</h2>
+  <div class="features">
+    <div class="feat">
+      <h4>1. 实时会议层 · QuickMeet (本仓)</h4>
+      <p>WebRTC SFU + 实时 MCU 混流 + WS/WSS 信令 + Jitsi 级 Web 会议室 + 本地 AI 纪要与机器视觉叠加。</p>
+    </div>
+    <div class="feat">
+      <h4>2. 网络穿透层 · <a href="https://yejinlei.github.io/QuickRelay/" target="_blank" style="color:#38bdf8;text-decoration:none;">QuickRelay ↗</a></h4>
+      <p>超高性能 Rust STUN/TURN，支持动态 Ephemeral 凭证、<code>300 Try Alternate</code> 集群调度与 WireGuard 穿透。</p>
+    </div>
+    <div class="feat">
+      <h4>3. 流媒体分发层 · <a href="https://yejinlei.github.io/QuickMedia/" target="_blank" style="color:#a78bfa;text-decoration:none;">QuickMedia ↗</a></h4>
+      <p>多协议流媒体服务器 + <code>qmconsole</code> 管控台 + <code>qmwasm</code> 播放器，承接会议 MCU 旁路万人级低延迟直播。</p>
+    </div>
+    <div class="feat">
+      <h4>4. 一键部署编排 · <a href="https://yejinlei.github.io/QuickRelay/deploy.html" target="_blank" style="color:#38bdf8;text-decoration:none;">QuickStack ↗</a></h4>
+      <p>两步一键拉起 QuickRelay + QuickMeet + Prometheus/Grafana，幂等状态机与 systemd 健康检查闭环。</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <h2>30 秒快速上手</h2>
+  <pre style="background:#020617;border:1px solid #1e293b;border-radius:12px;padding:16px;overflow:auto;font-size:13px;color:#34d399;line-height:1.6;"><code># 方式一：QuickStack 一键安装（推荐）
+curl -fsSL https://github.com/yejinlei/QuickRelay/releases/latest/download/install.sh | sh
+quickstack component install quickmeet
+
+# 方式二：单机启动信令 + WS/WSS + Jitsi 风格 Web 会议室
+QM_NETWORK_BIND_HOST=0.0.0.0 cargo run --release -p qm-demo --features webrtc -- --signal</code></pre>
 </section>
 
 <section class="section">
