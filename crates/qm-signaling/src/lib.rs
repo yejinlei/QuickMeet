@@ -183,6 +183,42 @@ impl SignalRouter {
         if method == Method::GET && path.starts_with("/sdk/") {
             return ice_gateway::serve_sdk_asset(&path["/sdk/".len()..]);
         }
+        if path == "/metrics" {
+            return match method {
+                m if m == Method::GET => {
+                    let st = self.state.lock();
+                    let sdp_rooms = st.rooms.len();
+                    let sdp_peers: usize = st.rooms.values().map(|r| r.peers.len()).sum();
+                    let sdp_ex = st.sdp_exchanges;
+                    let cand_ex = st.candidates_exchanged;
+                    drop(st);
+                    let mgr_rooms = self.room.rooms().len();
+                    let body = format!(
+                        "# HELP quickmeet_active_rooms Active rooms in signaling router\n\
+                         # TYPE quickmeet_active_rooms gauge\n\
+                         quickmeet_active_rooms {sdp_rooms}\n\
+                         # HELP quickmeet_managed_rooms Active managed rooms in RoomManager\n\
+                         # TYPE quickmeet_managed_rooms gauge\n\
+                         quickmeet_managed_rooms {mgr_rooms}\n\
+                         # HELP quickmeet_active_peers Active peers across all rooms\n\
+                         # TYPE quickmeet_active_peers gauge\n\
+                         quickmeet_active_peers {sdp_peers}\n\
+                         # HELP quickmeet_sdp_exchanges_total Total SDP offers/answers relayed\n\
+                         # TYPE quickmeet_sdp_exchanges_total counter\n\
+                         quickmeet_sdp_exchanges_total {sdp_ex}\n\
+                         # HELP quickmeet_ice_candidates_total Total ICE candidates relayed\n\
+                         # TYPE quickmeet_ice_candidates_total counter\n\
+                         quickmeet_ice_candidates_total {cand_ex}\n"
+                    );
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header("content-type", "text/plain; version=0.0.4; charset=utf-8")
+                        .body(body)
+                        .unwrap()
+                }
+                _ => json_err(StatusCode::METHOD_NOT_ALLOWED, "metrics 只支持 GET"),
+            };
+        }
         if path == "/healthz" {
             return match method {
                 m if m == Method::GET => {
@@ -791,8 +827,8 @@ async fn handle_request(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
-    // healthz 跳过 JWT：存活探针通常不带 token。
-    let needs_auth = !path.eq_ignore_ascii_case("/healthz");
+    // healthz / metrics 跳过 JWT：存活探针与 Prometheus 抓取通常不带用户 JWT。
+    let needs_auth = !path.eq_ignore_ascii_case("/healthz") && !path.eq_ignore_ascii_case("/metrics");
     if needs_auth {
         if let Err(e) = router.verify_auth(&auth_hdr) {
             let resp = json_err(StatusCode::UNAUTHORIZED, format!("JWT 鉴权失败：{e}"));

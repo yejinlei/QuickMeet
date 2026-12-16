@@ -1281,6 +1281,7 @@ pub fn serve_sdk_asset(name: &str) -> Response<String> {
         "quickmeet-sdk.js" => Some(include_str!("../../../web/sdk/quickmeet-sdk.js").to_string()),
         "virtual-bg.js" => Some(include_str!("../../../web/sdk/virtual-bg.js").to_string()),
         "cv-overlay.js" => Some(include_str!("../../../web/sdk/cv-overlay.js").to_string()),
+        "e2ee.js" => Some(include_str!("../../../web/sdk/e2ee.js").to_string()),
         _ => None,
     });
     match content {

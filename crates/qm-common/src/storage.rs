@@ -93,6 +93,77 @@ pub fn storage_error_kind() -> ErrorKind {
     ErrorKind::Storage
 }
 
+/// 磁盘配额修剪结果统计。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PruneReport {
+    pub files_removed: usize,
+    pub bytes_freed: u64,
+    pub remaining_bytes: u64,
+}
+
+/// 录像与审计目录磁盘配额自动修剪（FIFO：按修改时间从旧到新清理）。
+///
+/// - `max_bytes`: 目录允许的最大总字节数（`0` 表示不限制）；
+/// - `max_age_secs`: 单文件最长保留秒数（`0` 表示不按时间清理）。
+/// 优先清理超过 `max_age_secs` 的过期文件，若总占用仍超过 `max_bytes`，
+/// 继续按 mtime 从最旧开始删除直至落入配额内。
+pub fn prune_dir_quota(
+    dir: impl AsRef<Path>,
+    max_bytes: u64,
+    max_age_secs: u64,
+) -> Result<PruneReport> {
+    let dir = dir.as_ref();
+    if !dir.exists() {
+        return Ok(PruneReport::default());
+    }
+    let mut entries: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    collect_files_recursive(dir, &mut entries)?;
+    // 按修改时间从最旧到最新排序（FIFO）
+    entries.sort_by_key(|(_, _, mtime)| *mtime);
+
+    let now = std::time::SystemTime::now();
+    let mut total_bytes: u64 = entries.iter().map(|(_, sz, _)| *sz).sum();
+    let mut report = PruneReport::default();
+
+    for (path, sz, mtime) in entries {
+        let expired = max_age_secs > 0
+            && now
+                .duration_since(mtime)
+                .map(|d| d.as_secs() >= max_age_secs)
+                .unwrap_or(false);
+        let over_quota = max_bytes > 0 && total_bytes > max_bytes;
+        if expired || over_quota {
+            if std::fs::remove_file(&path).is_ok() {
+                total_bytes = total_bytes.saturating_sub(sz);
+                report.files_removed += 1;
+                report.bytes_freed = report.bytes_freed.saturating_add(sz);
+            }
+        }
+    }
+    report.remaining_bytes = total_bytes;
+    Ok(report)
+}
+
+fn collect_files_recursive(
+    dir: &Path,
+    out: &mut Vec<(PathBuf, u64, std::time::SystemTime)>,
+) -> Result<()> {
+    let rd = std::fs::read_dir(dir)
+        .map_err(|e| Error::Storage(format!("读取目录 {dir:?} 失败: {e}")))?;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_dir() {
+                let _ = collect_files_recursive(&p, out);
+            } else if meta.is_file() {
+                let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+                out.push((p, meta.len(), mtime));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +181,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn prune_dir_quota_removes_oldest_files_until_under_limit() {
+        let dir = tmpdir("prune_quota");
+        let f1 = dir.join("old.webm");
+        let f2 = dir.join("mid.webm");
+        let f3 = dir.join("new.webm");
+        std::fs::write(&f1, vec![1u8; 600]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&f2, vec![2u8; 600]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&f3, vec![3u8; 600]).unwrap();
+
+        // 总计 1800B，配额设为 1000B -> 应删掉最旧的 2 个文件，保留 newest (600B)
+        let rep = prune_dir_quota(&dir, 1000, 0).unwrap();
+        assert_eq!(rep.files_removed, 2);
+        assert_eq!(rep.bytes_freed, 1200);
+        assert_eq!(rep.remaining_bytes, 600);
+        assert!(!f1.exists() && !f2.exists() && f3.exists());
     }
 
     #[test]
