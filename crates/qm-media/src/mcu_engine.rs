@@ -94,7 +94,8 @@ pub struct McuEngine {
     process: Mutex<Option<Child>>,
     /// 当前正在运行的 ffmpeg 输入数（= 重建时的占用 slot 数）。
     active_inputs: Mutex<usize>,
-    /// 输出 UDP socket（读回合成 RTP，全程复用）。
+    /// 输出 UDP socket（读回合成 RTP，全程复用；字段用于保活绑定）。
+    #[allow(dead_code)]
     out_sock: Arc<std::net::UdpSocket>,
     /// 合成输出 SDP 路径（ffmpeg 生成，Rust 无需读它——合成 PT 恒为 96）。
     out_sdp: PathBuf,

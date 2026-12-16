@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 //! QuickMeet 浏览器互通验证入口（YEJ-110 验收标准 2 / 3 / 5）。
 //!
 //! 起一条真实的 webrtc-rs `PeerConnection`（SFU 侧）挂进 ICE 网关内存态，

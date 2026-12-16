@@ -1376,9 +1376,6 @@
       try {
         reg = JSON.parse(raw);
       } catch (_) {
-        // 页面托管地址（如 GitHub Pages）上没有 QuickMeet 信令后端，
-        // 会返回 HTML/404 —— 这里必须把真实原因暴露出来，否则用户只会
-        // 看到一个莫名其妙的「离线/单机模式」，永远不知道是地址填错了。
         throw new Error(
           `「${gw}」不是 QuickMeet 信令网关（HTTP ${resp.status}，响应非 JSON）。\n` +
           `请确认信令服务已启动，且「服务器地址」填的是信令后端地址，而不是页面托管地址。`,
@@ -1503,7 +1500,11 @@
 
   async function connectViaSignaling() {
     const iceServers = buildIceServers();
-    const wsUrl = state.serverUrl.replace(/^http/, 'ws') + '/ws';
+    // 真实 WS/WSS 服务默认监听 signaling_port + 1（例如 HTTP 8081 -> WS 8082）
+    const u = new URL(state.serverUrl);
+    const httpPort = parseInt(u.port || (u.protocol === 'https:' ? '443' : '80'), 10);
+    const wsProto = u.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${wsProto}//${u.hostname}:${httpPort + 1}/ws`;
     state.qmClient = new QuickMeetClient({
       signalingUrl: wsUrl,
       roomId: state.room,
@@ -1525,7 +1526,15 @@
         $('pillConn').textContent = `ICE: ${st}`;
         $('stConn').textContent = st;
       },
+      onSignal: (msg) => {
+        if (msg.type === 'peer_joined' && msg.peer) {
+          appendChat('系统', `${msg.peer} 已通过 WS 信令加入房间`);
+        } else if (msg.type === 'peer_left' && msg.peer) {
+          appendChat('系统', `${msg.peer} 已离开房间`);
+        }
+      },
     });
+    state.qmClient.connect();
     state.pc = state.qmClient.createPeerConnection();
     for (const t of state.localOutStream.getTracks()) state.pc.addTrack(t, state.localOutStream);
     try {
@@ -1536,7 +1545,7 @@
       });
     } catch (_) {}
     startStatsLoop();
-    $('pillConn').textContent = '信令已就绪';
+    $('pillConn').textContent = `WS 信令已连接 (${wsUrl})`;
   }
 
   function startStatsLoop() {
