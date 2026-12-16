@@ -38,8 +38,12 @@
   .feat { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:20px; }
   .feat h4 { font-size:16px; margin-bottom:6px; color:var(--text); }
   .feat p { font-size:13px; color:var(--muted); }
+  .topo-card { background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:24px; overflow:auto; }
+  .topo-card .mermaid { display:flex; justify-content:center; min-height:220px; }
   footer { text-align:center; padding:28px 24px; border-top:1px solid var(--border); color:var(--muted); font-size:13px; }
 </style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<script>document.addEventListener('DOMContentLoaded', () => { if (window.mermaid) mermaid.initialize({ startOnLoad: true, theme: 'dark', securityLevel: 'loose', themeVariables: { primaryColor: '#162033', primaryBorderColor: '#34d399', primaryTextColor: '#f1f5f9', lineColor: '#64748b', secondaryColor: '#0f172a', tertiaryColor: '#070d1a' } }); });</script>
 </head>
 <body>
 <nav>
@@ -129,6 +133,49 @@
     <div class="feat">
       <h4>4. 一键部署编排 · <a href="https://yejinlei.github.io/QuickRelay/deploy.html" target="_blank" style="color:#38bdf8;text-decoration:none;">QuickStack ↗</a></h4>
       <p>两步一键拉起 QuickRelay + QuickMeet + Prometheus/Grafana，幂等状态机与 systemd 健康检查闭环。</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <h2>全栈组件部署拓扑</h2>
+  <div class="topo-card">
+    <div class="mermaid">
+flowchart LR
+  subgraph Clients["全平台会议客户端 (E2EE AES-GCM)"]
+    Web["Web 会议室 (Jitsi UI)\n虚拟背景 · 白板 · CV 检测框"]
+    App["Tauri 桌面 · Flutter / 原生移动"]
+    SIP["SIP / PSTN 电话呼入"]
+  end
+
+  subgraph Signaling["QuickMeet 信令与调度层"]
+    Sig["qm-signaling\nHTTP 8081 · WS/WSS 8082\nICE 网关 8083 · JWT · /metrics"]
+    NATS["core NATS 4222\n心跳 5s · 10s 故障迁移"]
+    Sig <--> NATS
+  end
+
+  subgraph Media["QuickMeet 媒体与 AI 处理层"]
+    SFU["qm-sfu::hub\nSimulcast(q/h/f) · Dynacast · GCC"]
+    MCU["McuEngine\nFFmpeg xstack/amix · 2fps 占位保活"]
+    AI["本地 AI / 机器视觉\n关键帧抽帧 · 硅基流动纪要 · 配额清理"]
+    SFU <--> MCU
+    SFU -. "DataChannel 检测框" .-> AI
+  end
+
+  subgraph Ecosystem["全栈生态联动"]
+    QR["QuickRelay 穿透集群\nSTUN/TURN 3478 · Ephemeral 凭证"]
+    QMedia["QuickMedia 流媒体平台\n万人直播分发 · qmconsole · qmwasm"]
+    Ops["QuickStack + Prometheus/Grafana"]
+  end
+
+  Web & App -- "WSS/JWT + /session" --> Sig
+  SIP -- "PIN / DTMF" --> Sig
+  Sig -. "最低负载选路" .-> QR
+  Web & App -- "WebRTC DTLS/SRTP (直连或经 QuickRelay)" --> QR
+  QR --> SFU
+  NATS <--> SFU
+  MCU -. "旁路直播推流" .-> QMedia
+  Ops -. "抓取 /metrics & 编排" .-> Sig & QR & QMedia
     </div>
   </div>
 </section>
