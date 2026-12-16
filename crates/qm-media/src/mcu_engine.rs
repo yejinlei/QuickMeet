@@ -331,6 +331,61 @@ impl McuEngine {
                 qm_common::error::Error::WebRtc(format!("MCU 看护线程启动失败：{e}"))
             })?;
 
+        // 5. 空闲/静默 slot 占位帧喂料线程（seamless_placeholder）：
+        //    当 ffmpeg 正在以多路 xstack 运行时，若某活跃 slot 暂时未收到真实包
+        //    （例如参会者切后台、短时丢包或刚离房），以 2fps 向该 slot 持续喂入
+        //    标准 VP8 关键帧（来自内置 codec_assets），防止 ffmpeg xstack 饿死或
+        //    因单路超时退出，大幅减少进退房与网络抖动时的重建断流。
+        let feeder = engine.clone();
+        std::thread::Builder::new()
+            .name("qm-mcu-placeholder".into())
+            .spawn(move || {
+                let sample_vp8 = crate::peer_connection::codec_assets::vp8_frame(0);
+                let mut seq: u16 = 1;
+                let mut ts: u32 = 90_000;
+                while feeder.alive.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(500));
+                    let active_sig = feeder.active_signature.load(Ordering::Relaxed);
+                    if active_sig == 0 {
+                        continue;
+                    }
+                    let now = now_ms();
+                    for (i, slot) in feeder.slots.iter().enumerate() {
+                        if (active_sig & (1u64 << i)) == 0 {
+                            continue;
+                        }
+                        let last = slot.last_seen.load(Ordering::Relaxed);
+                        // 超过 900ms 没有真实视频包，补发一帧占位 VP8 关键帧保活 xstack
+                        if last == 0 || now.saturating_sub(last) >= 900 {
+                            let mut vp8_payload = Vec::with_capacity(1 + sample_vp8.len());
+                            vp8_payload.push(0x10); // VP8 payload descriptor: S=1 (start of partition)
+                            vp8_payload.extend_from_slice(&sample_vp8);
+                            let pkt = Packet {
+                                header: webrtc::rtp::header::Header {
+                                    version: 2,
+                                    marker: true,
+                                    payload_type: VP8_PT,
+                                    sequence_number: seq,
+                                    timestamp: ts,
+                                    ssrc: 0x514D_0000 + i as u32,
+                                    ..Default::default()
+                                },
+                                payload: bytes::Bytes::from(vp8_payload),
+                            };
+                            seq = seq.wrapping_add(1);
+                            ts = ts.wrapping_add(45_000);
+                            let mut buf = vec![0u8; 2000];
+                            if let Ok(n) = pkt.marshal_to(&mut buf) {
+                                if n > 0 {
+                                    let _ = slot.sender.send_to(&buf[..n], ("127.0.0.1", slot.port));
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            .ok();
+
         Ok((engine, out_rx))
     }
 
