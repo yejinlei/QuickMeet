@@ -1937,6 +1937,7 @@ dependencies = [
  "qm-cluster",
  "qm-common",
  "qm-media",
+ "qm-sfu",
  "qm-signaling",
  "serde_json",
  "tokio",
@@ -1969,13 +1970,17 @@ dependencies = [
 name = "qm-sfu"
 version = "0.1.0"
 dependencies = [
+ "flume",
  "parking_lot",
  "qm-common",
+ "qm-media",
  "serde",
  "serde_json",
+ "tokio",
  "tokio-test",
  "tracing",
  "uuid",
+ "webrtc",
 ]
 
 [[package]]

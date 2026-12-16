@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 qm-common = { path = "../../crates/qm-common" }
 qm-media = { path = "../../crates/qm-media" }
+qm-sfu = { path = "../../crates/qm-sfu" }
 qm-signaling = { path = "../../crates/qm-signaling" }
 qm-cluster = { path = "../../crates/qm-cluster" }
 clap = { workspace = true }
@@ -32,4 +33,4 @@ parking_lot = { workspace = true, optional = true }
 default = []
 # 浏览器互通入口（`--interop`）需要 webrtc-rs；默认构建不拉取它。
 # 用法：cargo run -p qm-demo --features webrtc -- --interop --stream camera
-webrtc = ["qm-media/webrtc", "dep:flume", "dep:webrtc", "dep:bytes", "dep:parking_lot"]
+webrtc = ["qm-media/webrtc", "qm-sfu/webrtc", "dep:flume", "dep:webrtc", "dep:bytes", "dep:parking_lot"]

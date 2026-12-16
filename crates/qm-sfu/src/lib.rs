@@ -15,6 +15,8 @@ pub mod e2ee;
 pub mod forwarding;
 pub mod pipeline;
 pub mod simulcast;
+#[cfg(feature = "webrtc")]
+pub mod hub;
 pub mod hwaccel;
 pub mod ice;
 pub mod recovery;

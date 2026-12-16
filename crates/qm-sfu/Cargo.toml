@@ -10,6 +10,10 @@ repository.workspace = true
 
 [dependencies]
 qm-common = { path = "../qm-common" }
+qm-media = { path = "../qm-media", optional = true }
+flume = { version = "0.11", optional = true }
+tokio = { workspace = true, optional = true }
+webrtc = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 parking_lot = { workspace = true }
@@ -21,3 +25,4 @@ tokio-test = { workspace = true }
 
 [features]
 default = []
+webrtc = ["dep:qm-media", "qm-media/webrtc", "dep:flume", "dep:tokio", "dep:webrtc"]
